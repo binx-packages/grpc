@@ -1,0 +1,54 @@
+# Every push and pull request runs the package's tests on Linux and macOS,
+# with 100% coverage required (test.sh), and gRPC's interop tests against
+# Google's Go implementation. Once a week too, so a new BinX that breaks
+# something shows up even when nothing here changed.
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "47 6 * * 1"
+
+jobs:
+  test:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    steps:
+      - uses: actions/checkout@v7
+
+      # BinX from its source, until it has releases to install.
+      - uses: actions/checkout@v7
+        with:
+          repository: binx-lang/compiler
+          path: .compiler
+      - uses: dtolnay/rust-toolchain@stable
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y clang
+      - run: cargo build --release --manifest-path .compiler/Cargo.toml
+      - run: echo "$PWD/.compiler/target/release" >> "$GITHUB_PATH"
+
+      - run: ./test.sh
+
+  interop:
+    name: interop with Go
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          repository: binx-lang/compiler
+          path: .compiler
+      - uses: dtolnay/rust-toolchain@stable
+      - run: sudo apt-get update && sudo apt-get install -y clang
+      - run: cargo build --release --manifest-path .compiler/Cargo.toml
+      - run: echo "$PWD/.compiler/target/release" >> "$GITHUB_PATH"
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: interop/go/go.mod
+      - run: interop/run.sh

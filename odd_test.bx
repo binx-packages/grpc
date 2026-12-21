@@ -1,0 +1,210 @@
+/*
+  Servers that break gRPC's rules, and how a client takes it: an HTTP
+  error from a proxy, a web page instead of gRPC, a call ended without
+  its status, broken messages. Each odd server speaks HTTP/2 correctly
+  (the h2 layer) and answers gRPC badly on purpose.
+*/
+
+import grpc
+import h2
+import net
+
+// ---------------------------------------------------------------- odd servers
+
+// A server on `port` that answers every call with `behave`.
+fn odd_server(port: Int, behave: fn(h2.Arrival)) -> ! {
+  let l = match net.listen(port) {
+    some(x) -> x
+    none -> return Unavailable("can't listen on {port}")
+  }
+  spawn odd_accept(l, behave)
+}
+
+fn odd_accept(l: net.Listener, behave: fn(h2.Arrival)) {
+  while true {
+    let c = match l.accept() {
+      some(x) -> x
+      none -> return
+    }
+    let arrivals: Channel[h2.Arrival] = channel(10)
+    h2.start(h2.Link(plain: c), h2.Options(server: true), arrivals)
+    spawn odd_answer(arrivals, behave)
+  }
+}
+
+fn odd_answer(arrivals: Channel[h2.Arrival], behave: fn(h2.Arrival)) {
+  for a in arrivals {
+    behave(a)
+  }
+}
+
+let GRPC_HEAD = [":status", "200", "content-type", "application/grpc"]
+
+// A message as gRPC frames it: flag, 4-byte length, the bytes.
+fn frame(flag: Int, length: Int, body: Bytes) -> Bytes {
+  (Bytes.from_list([flag, (length >> 24) & 255, (length >> 16) & 255, (length >> 8) & 255, length & 255]) ?? "".to_bytes()) + body
+}
+
+// Answers with these frames, then grpc-status 0.
+fn answers(data: Bytes, head: List[String]) -> fn(h2.Arrival) {
+  fn(a: h2.Arrival) {
+    a.inbox.send(h2.Reply(a.stream, head, data, ["grpc-status", "0"]))
+  }
+}
+
+// What a unary call and a stream's first receive end with: the code and
+// the message.
+fn unary(port: Int) -> String {
+  let client = grpc.dial("localhost:{port}").max_receive(10).connect() ?? panic("can't connect")
+  let r = client.call("/shop.Orders/Get", "hi".to_bytes())
+  client.close()
+  match r {
+    ok(_) -> "ok"
+    err(e) -> "{grpc.code_name(grpc.code_of(e))}: {e.message}"
+  }
+}
+
+fn streamed(port: Int) -> String {
+  let client = grpc.dial("localhost:{port}").max_receive(10).connect() ?? panic("can't connect")
+  let s = client.stream("/shop.Orders/Watch") ?? panic("can't open")
+  var out = "ok"
+  while true {
+    match s.receive() {
+      ok(m) -> {
+        match m {
+          some(_) -> {}
+          none -> break
+        }
+      }
+      err(e) -> {
+        out = "{grpc.code_name(grpc.code_of(e))}: {e.message}"
+        break
+      }
+    }
+  }
+  client.close()
+  out
+}
+
+// Both kinds of call against one odd server.
+fn both(port: Int, behave: fn(h2.Arrival)) -> List[String]! {
+  odd_server(port, behave)?
+  [unary(port), streamed(port)]
+}
+
+// ---------------------------------------------------------------- the tests
+
+fn test_an_http_error_from_a_proxy() -> ! {
+  let got = both(47701, fn(a: h2.Arrival) {
+    a.inbox.send(h2.Head(a.stream, [":status", "503"], true))
+  })?
+  assert_eq(got[0], "UNAVAILABLE: the server answered HTTP 503, not gRPC")
+  assert_eq(got[1], "UNAVAILABLE: the server answered HTTP 503, not gRPC")
+}
+
+fn test_a_web_page_instead_of_grpc() -> ! {
+  let got = both(47702, fn(a: h2.Arrival) {
+    a.inbox.send(h2.Head(a.stream, [":status", "200", "content-type", "text/html"], true))
+  })?
+  assert_eq(got[0], "INTERNAL: the server answered with content-type `text/html`, not gRPC's")
+  assert_eq(got[1], got[0])
+}
+
+fn test_trailers_without_a_status() -> ! {
+  let got = both(47703, fn(a: h2.Arrival) {
+    a.inbox.send(h2.Head(a.stream, GRPC_HEAD, false))
+    a.inbox.send(h2.Head(a.stream, ["x-city", "Laval"], true))
+  })?
+  assert_eq(got[0], "INTERNAL: the server ended the call without a grpc-status")
+  assert_eq(got[1], got[0])
+}
+
+fn test_an_end_without_trailers() -> ! {
+  let got = both(47704, fn(a: h2.Arrival) {
+    a.inbox.send(h2.Head(a.stream, GRPC_HEAD, false))
+    a.inbox.send(h2.Send(a.stream, frame(0, 2, "ok".to_bytes()), true))
+  })?
+  assert_eq(got[0], "INTERNAL: the server ended the call without a status")
+  assert_eq(got[1], got[0])
+}
+
+fn test_a_status_in_the_middle_of_a_message() -> ! {
+  let got = both(47705, answers(frame(0, 8, "half".to_bytes()), GRPC_HEAD))?
+  assert_eq(got[0], "INTERNAL: a unary call needs exactly one message back, and got 0")
+  assert_eq(got[1], "INTERNAL: the call ended in the middle of a message")
+}
+
+fn test_the_server_cancels_or_breaks_the_stream() -> ! {
+  let cancelled = both(47706, fn(a: h2.Arrival) {
+    a.inbox.send(h2.Cancel(a.stream, h2.CANCEL))
+  })?
+  assert_eq(cancelled[0], "CANCELLED: the server cancelled the call")
+  let broken = both(47707, fn(a: h2.Arrival) {
+    a.inbox.send(h2.Cancel(a.stream, h2.INTERNAL_ERROR))
+  })?
+  assert_eq(broken[0], "INTERNAL: the server ended the call with HTTP/2 error 2")
+  assert_eq(broken[1], "INTERNAL: the call was ended with HTTP/2 error 2")
+}
+
+fn test_a_broken_compression_flag() -> ! {
+  let got = both(47708, answers(frame(2, 2, "ok".to_bytes()), GRPC_HEAD))?
+  assert_eq(got[0], "INTERNAL: a message with a broken compression flag")
+  assert_eq(got[1], got[0])
+}
+
+fn test_a_message_over_the_limit() -> ! {
+  // Its length says 100 bytes: over the 10 this client takes, even
+  // before the bytes come.
+  let got = both(47709, answers(frame(0, 100, "abc".to_bytes()), GRPC_HEAD))?
+  assert_eq(got[0], "RESOURCE_EXHAUSTED: a message of 100 bytes, over the 10 this client accepts")
+  assert_eq(got[1], "RESOURCE_EXHAUSTED: a message of 100 bytes, over the 10 allowed")
+}
+
+fn test_two_answers_to_a_unary_call() -> ! {
+  let got = both(47710, answers(frame(0, 1, "a".to_bytes()) + frame(0, 1, "b".to_bytes()), GRPC_HEAD))?
+  assert_eq(got[0], "INTERNAL: a unary call needs exactly one message back, and got 2")
+  assert_eq(got[1], "ok")
+}
+
+fn test_compressed_answers_that_dont_decompress() -> ! {
+  let head = [":status", "200", "content-type", "application/grpc", "grpc-encoding", "gzip"]
+  let got = both(47711, answers(frame(1, 4, "nope".to_bytes()), head))?
+  assert_eq(got[0].starts_with("INTERNAL: a compressed message gzip can't read"), true)
+  assert_eq(got[1], got[0])
+}
+
+// The call ended before any headers: asking for them gives none.
+fn test_headers_of_a_call_that_never_had_any() -> ! {
+  odd_server(47712, fn(a: h2.Arrival) {
+    a.inbox.send(h2.Cancel(a.stream, h2.CANCEL))
+  })?
+  let client = grpc.connect("localhost:47712")?
+  let s = client.stream("/shop.Orders/Watch")?
+  assert_eq(s.headers().len(), 0)
+  client.close()
+}
+
+// A server that refuses calls before starting them (REFUSED_STREAM): tried
+// again once, then the client says so.
+fn test_a_server_that_refuses_calls() -> ! {
+  odd_server(47713, fn(a: h2.Arrival) {
+    a.inbox.send(h2.Cancel(a.stream, h2.REFUSED_STREAM))
+  })?
+  assert_eq(unary(47713), "UNAVAILABLE: the server refused the call before starting it")
+}
+
+/*
+  A broken message, then 1 MB more: the client ends the call at the first,
+  and what was already on its way is dropped, its window given back.
+*/
+fn test_data_after_the_client_ended_the_call() -> ! {
+  var more = "0123456789abcdef".to_bytes()
+  for _ in 0..16 {
+    more = more + more
+  }
+  odd_server(47714, fn(a: h2.Arrival) {
+    a.inbox.send(h2.Head(a.stream, GRPC_HEAD, false))
+    a.inbox.send(h2.Send(a.stream, frame(2, 1, "x".to_bytes()) + more, false))
+  })?
+  assert_eq(streamed(47714), "INTERNAL: a message with a broken compression flag")
+}

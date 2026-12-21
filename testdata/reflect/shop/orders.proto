@@ -1,0 +1,33 @@
+// For the reflection tests: a service, nested types and extensions.
+syntax = "proto2";
+
+package shop;
+
+import "shop/money.proto";
+
+message Order {
+  optional string city = 1;
+  optional Money total = 2;
+
+  message Line {
+    optional string item = 1;
+  }
+
+  enum State {
+    OPEN = 0;
+    PAID = 1;
+  }
+
+  extend Money {
+    optional string note = 101;
+  }
+}
+
+extend Money {
+  optional bool taxed = 100;
+}
+
+service Orders {
+  rpc Get(Order) returns (Order);
+  rpc Watch(Order) returns (stream Order);
+}

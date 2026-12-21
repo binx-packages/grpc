@@ -1,0 +1,26 @@
+/*
+  The one file in a FileDescriptorSet (what `protoc --descriptor_set_out`
+  writes): its field 1, unwrapped. `binx run unwrap.bx set.bin file.desc`
+*/
+
+import fs
+import os
+
+fn main() -> ! {
+  let args = os.args()
+  let set = fs.read_bytes(args[0])?
+  // Field 1, length-delimited (0x0a), then its length as a varint.
+  var n = 0
+  var shift = 0
+  var i = 1
+  while true {
+    let x = set.byte(i)
+    n = n | (x & 127) << shift
+    i += 1
+    if x < 128 {
+      break
+    }
+    shift += 7
+  }
+  fs.write_bytes(args[1], set.slice(i, i + n))?
+}

@@ -1,0 +1,14 @@
+// For the reflection tests: a file another one imports.
+syntax = "proto2";
+
+package shop;
+
+message Money {
+  optional int64 cents = 1;
+  extensions 100 to 200;
+}
+
+enum Currency {
+  CAD = 0;
+  USD = 1;
+}

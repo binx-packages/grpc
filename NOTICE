@@ -1,0 +1,19 @@
+grpc, a BinX package
+Copyright 2026 Israel Pereira and the BinX contributors
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This product includes parts of other works:
+
+- The descriptors of grpc/health/v1/health.proto and
+  grpc/reflection/v1/reflection.proto, in grpc.bx, made from the gRPC
+  project's protos (https://github.com/grpc/grpc-proto).
+  Copyright the gRPC authors. Licensed under the Apache License, Version 2.0.
+
+- interop/proto/grpc/testing/*.proto, gRPC's interoperability test service
+  (https://github.com/grpc/grpc). Copyright 2015-2016 gRPC authors.
+  Licensed under the Apache License, Version 2.0.
+
+- The Huffman code in hpack.bx and the examples in hpack_test.bx come from
+  RFC 7541 (https://www.rfc-editor.org/rfc/rfc7541). Copyright (c) 2015
+  IETF Trust and the persons identified as the document authors.

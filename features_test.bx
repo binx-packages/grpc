@@ -1,0 +1,548 @@
+// Interceptors, retries, several servers, health, reflection, TLS, and
+// what happens when connections stop, idle or age.
+
+import fs
+import grpc
+import time
+
+// ------------------------------------------------------------ helpers
+
+fn echo(_c: grpc.Context, request: Bytes) -> Bytes! {
+  request
+}
+
+fn named(name: String) -> fn(grpc.Context, Bytes) -> Bytes! {
+  fn(_c: grpc.Context, _r: Bytes) -> Bytes! {
+    name.to_bytes()
+  }
+}
+
+fn text(r: Bytes!) -> String {
+  match r {
+    ok(b) -> b.to_string() ?? ""
+    err(e) -> "failed: {grpc.code_name(grpc.code_of(e))}: {e.message}"
+  }
+}
+
+fn code(r: Bytes!) -> Int {
+  match r {
+    ok(_) -> grpc.OK
+    err(e) -> grpc.code_of(e)
+  }
+}
+
+// A number that goes up by one each time it's asked, kept by a process.
+fn counter(asks: Channel[Channel[Int]]) {
+  var n = 0
+  for reply in asks {
+    n += 1
+    reply.send(n)
+  }
+}
+
+fn next(asks: Channel[Channel[Int]]) -> Int {
+  let reply: Channel[Int] = channel()
+  asks.send(reply)
+  reply.receive() ?? 0
+}
+
+// Protobuf by hand, for the health and reflection messages.
+fn varint(v: Int) -> Bytes {
+  var out: List[Int] = []
+  var x = v
+  while x >= 128 {
+    out.push((x & 127) | 128)
+    x = x >> 7
+  }
+  out.push(x)
+  Bytes.from_list(out) ?? "".to_bytes()
+}
+
+fn field(number: Int, b: Bytes) -> Bytes {
+  varint(number << 3 | 2) + varint(b.len()) + b
+}
+
+fn str(number: Int, t: String) -> Bytes {
+  field(number, t.to_bytes())
+}
+
+// ------------------------------------------------------------ interceptors
+
+fn test_client_interceptors_wrap_calls_in_order() -> ! {
+  let srv = grpc.server()
+    .unary_full("/shop.Orders/Who", fn(c: grpc.Context, _r: Bytes) -> grpc.Answer! {
+    grpc.Answer(message: "{c.metadata.get("x-first") ?? "-"} {c.metadata.get("x-second") ?? "-"}".to_bytes())
+  })
+    .stream("/shop.Orders/Watch", fn(s: grpc.ServerStream) -> ! {
+    s.send((s.context.metadata.get("x-stream") ?? "-").to_bytes())?
+  })
+    .start(47431)?
+  let log: Channel[String] = channel(10)
+  let api = grpc.dial("127.0.0.1:47431")
+    .intercept(fn(c: grpc.Call, method: String, r: Bytes, go: fn(grpc.Call, String, Bytes) -> grpc.Reply!) -> grpc.Reply! {
+    log.send("first {method}")
+    go(c.metadata("x-first", "1"), method, r)
+  })
+    .intercept(fn(c: grpc.Call, method: String, r: Bytes, go: fn(grpc.Call, String, Bytes) -> grpc.Reply!) -> grpc.Reply! {
+    log.send("second sees {c.metadata_so_far().get("x-first") ?? "-"}")
+    go(c.metadata("x-second", "2"), method, r)
+  })
+    .intercept_stream(fn(c: grpc.Call, method: String, go: fn(grpc.Call, String) -> grpc.Stream!) -> grpc.Stream! {
+    go(c.metadata("x-stream", "yes"), method)
+  })
+    .connect()?
+  assert_eq(text(api.call("/shop.Orders/Who", "".to_bytes())), "1 2")
+  assert_eq(log.receive() ?? "", "first /shop.Orders/Who")
+  assert_eq(log.receive() ?? "", "second sees 1")
+  let s = api.stream("/shop.Orders/Watch")?
+  s.close_send()?
+  assert_eq((s.receive()? ?? "".to_bytes()).to_string() ?? "", "yes")
+  api.close()
+  srv.stop()
+}
+
+fn test_server_interceptors_check_and_pass_values() -> ! {
+  let srv = grpc.server()
+    .unary_full("/shop.Orders/Me", fn(c: grpc.Context, _r: Bytes) -> grpc.Answer! {
+    grpc.Answer(message: (c.value("user") ?? "nobody").to_bytes())
+  })
+    .stream("/shop.Orders/Watch", fn(s: grpc.ServerStream) -> ! {
+    s.send((s.context.value("user") ?? "nobody").to_bytes())?
+  })
+    .intercept(fn(c: grpc.Context, r: Bytes, go: fn(grpc.Context, Bytes) -> grpc.Answer!) -> grpc.Answer! {
+    match c.metadata.get("authorization") {
+      some(t) -> go(c.with("user", t.replace("Bearer ", "")), r)
+      none -> Unauthorized("a token is needed")
+    }
+  })
+    .intercept_stream(fn(s: grpc.ServerStream, go: fn(grpc.ServerStream) -> !) -> ! {
+    go(s.with_context(s.context.with("user", "streamer")))
+  })
+    .start(47432)?
+  let api = grpc.connect("127.0.0.1:47432")?
+  assert_eq(code(api.call("/shop.Orders/Me", "".to_bytes())), grpc.UNAUTHENTICATED)
+  assert_eq(text(api.metadata("authorization", "Bearer ana").call("/shop.Orders/Me", "".to_bytes())), "ana")
+  let s = api.stream("/shop.Orders/Watch")?
+  s.close_send()?
+  assert_eq((s.receive()? ?? "".to_bytes()).to_string() ?? "", "streamer")
+  api.close()
+  srv.stop()
+}
+
+// ------------------------------------------------------------ retries
+
+fn test_a_retry_policy_tries_again() -> ! {
+  let asks: Channel[Channel[Int]] = channel()
+  spawn counter(asks)
+  let srv = grpc.server()
+    .unary("/shop.Orders/Flaky", fn(_c: grpc.Context, _r: Bytes) -> Bytes! {
+    let n = next(asks)
+    if n % 3 != 0 {
+      return Unavailable("busy, try {n}")
+    }
+    "done on {n}".to_bytes()
+  })
+    .unary("/shop.Orders/Down", fn(_c: grpc.Context, _r: Bytes) -> Bytes! {
+    Unavailable("down for maintenance")
+  })
+    .start(47433)?
+
+  // Twice busy, then it works.
+  let api = grpc.dial("127.0.0.1:47433").retry(3, [grpc.UNAVAILABLE]).connect()?
+  assert_eq(text(api.call("/shop.Orders/Flaky", "".to_bytes())), "done on 3")
+
+  // Two tries aren't enough; per call.
+  let plain = grpc.connect("127.0.0.1:47433")?
+  assert_eq(code(plain.retry(2, [grpc.UNAVAILABLE]).call("/shop.Orders/Flaky", "".to_bytes())), grpc.UNAVAILABLE)
+  // That was tries 4 and 5; the next is 6.
+  assert_eq(text(plain.call("/shop.Orders/Flaky", "".to_bytes())), "done on 6")
+
+  // Codes not listed aren't tried again.
+  assert_eq(code(plain.retry(5, [grpc.ABORTED]).call("/shop.Orders/Flaky", "".to_bytes())), grpc.UNAVAILABLE)
+
+  // Never past the deadline.
+  let t0 = time.now_ms()
+  assert_eq(code(plain.timeout(150).retry(10, [grpc.UNAVAILABLE]).call("/shop.Orders/Down", "".to_bytes())), grpc.UNAVAILABLE)
+  assert(time.now_ms() - t0 < 1000, "took {time.now_ms() - t0} ms")
+
+  assert_eq(code(plain.retry(0, []).call("/shop.Orders/Flaky", "".to_bytes())), grpc.INVALID_ARGUMENT)
+  match grpc.dial("127.0.0.1:47433").retry(11, []).connect() {
+    ok(_) -> panic("it connected")
+    err(e) -> assert_eq(e.message, "retry takes 1 to 10 attempts, not 11")
+  }
+  api.close()
+  plain.close()
+  srv.stop()
+}
+
+// ------------------------------------------------------------ several servers
+
+fn test_calls_take_turns_over_several_servers() -> ! {
+  let a = grpc.server().unary("/shop.Orders/Who", named("a")).start(47434)?
+  let b = grpc.server().unary("/shop.Orders/Who", named("b")).start(47435)?
+  let api = grpc.dial_all(["127.0.0.1:47434", "127.0.0.1:47435"]).connect()?
+  var seen = ""
+  for _ in 0..4 {
+    seen = seen + text(api.call("/shop.Orders/Who", "".to_bytes()))
+  }
+  assert_eq(seen, "abab")
+
+  // One stops: the other takes every call.
+  a.stop()
+  var after = ""
+  for _ in 0..3 {
+    after = after + text(api.call("/shop.Orders/Who", "".to_bytes()))
+  }
+  assert_eq(after, "bbb")
+
+  // pick_first: the first that answers, every time.
+  let first = grpc.dial_all(["127.0.0.1:47434", "127.0.0.1:47435"]).pick_first().connect()?
+  assert_eq(text(first.call("/shop.Orders/Who", "".to_bytes())) + text(first.call("/shop.Orders/Who", "".to_bytes())), "bb")
+  api.close()
+  first.close()
+  b.stop()
+
+  // None answers.
+  match grpc.dial_all(["127.0.0.1:47434", "127.0.0.1:47435"]).connect() {
+    ok(_) -> panic("it connected")
+    err(e) -> assert_eq(grpc.code_of(e), grpc.UNAVAILABLE)
+  }
+  match grpc.dial_all([]).connect() {
+    ok(_) -> panic("it connected")
+    err(e) -> assert_eq(e.message, "dial_all needs at least one server")
+  }
+  match grpc.dial_all(["127.0.0.1:47434", "nope"]).connect() {
+    ok(_) -> panic("it connected")
+    err(e) -> assert_eq(e.message, "`nope` isn't host:port, like localhost:50051")
+  }
+}
+
+fn test_a_dead_server_among_several_is_skipped() -> ! {
+  let b = grpc.server().unary("/shop.Orders/Who", named("b")).start(47437)?
+  // 47436 answers nobody.
+  let api = grpc.dial_all(["127.0.0.1:47436", "127.0.0.1:47437"]).connect()?
+  assert_eq(text(api.call("/shop.Orders/Who", "".to_bytes())) + text(api.call("/shop.Orders/Who", "".to_bytes())), "bb")
+  b.stop()
+  assert_eq(code(api.call("/shop.Orders/Who", "".to_bytes())), grpc.UNAVAILABLE)
+  let why = text(api.call("/shop.Orders/Who", "".to_bytes()))
+  assert(why.contains("can't connect to any of the 2 servers"), why)
+  api.close()
+}
+
+// ------------------------------------------------------------ health
+
+fn test_health_answers_check_list_and_watch() -> ! {
+  let srv = grpc.server().unary("/shop.Orders/Echo", echo).health().start(47438)?
+  let api = grpc.connect("127.0.0.1:47438")?
+  let check = "/grpc.health.v1.Health/Check"
+
+  // SERVING (1) for the whole server.
+  assert_eq(api.call(check, "".to_bytes())?.hex(), "0801")
+  assert_eq(code(api.call(check, str(1, "shop.Orders"))), grpc.NOT_FOUND)
+  assert_eq(code(api.call(check, (Bytes.from_list([255]) ?? "".to_bytes()))), grpc.INVALID_ARGUMENT)
+
+  srv.set_serving("shop.Orders", true)
+  // Watch: the status now, then each change.
+  let w = api.stream("/grpc.health.v1.Health/Watch")?
+  w.send(str(1, "shop.Orders"))?
+  w.close_send()?
+  assert_eq((w.receive()? ?? "".to_bytes()).hex(), "0801")
+  srv.set_serving("shop.Orders", false)
+  assert_eq((w.receive()? ?? "".to_bytes()).hex(), "0802")
+  assert_eq(api.call(check, str(1, "shop.Orders"))?.hex(), "0802")
+
+  // An unknown service is watched too: SERVICE_UNKNOWN (3) until set.
+  let u = api.stream("/grpc.health.v1.Health/Watch")?
+  u.send(str(1, "shop.Users"))?
+  assert_eq((u.receive()? ?? "".to_bytes()).hex(), "0803")
+  u.cancel()
+
+  let all = api.call("/grpc.health.v1.Health/List", "".to_bytes())?
+  assert(all.len() > 10, "{all.hex()}")
+
+  // Stopping ends the watches (this one was NOT_SERVING already).
+  let serving = api.stream("/grpc.health.v1.Health/Watch")?
+  serving.send("".to_bytes())?
+  assert_eq((serving.receive()? ?? "".to_bytes()).hex(), "0801")
+  srv.stop()
+  assert_eq((serving.receive()? ?? "".to_bytes()).hex(), "0802")
+  match serving.receive()? {
+    some(_) -> panic("the watch didn't end")
+    none -> {}
+  }
+  match w.receive()? {
+    some(_) -> panic("the watch didn't end")
+    none -> {}
+  }
+  api.close()
+}
+
+// ------------------------------------------------------------ reflection
+
+fn ask_reflection(s: grpc.Stream, request: Bytes) -> String {
+  match s.send(request) {
+    ok -> {}
+    err(e) -> return e.message
+  }
+  match s.receive() {
+    ok(b) -> (b ?? "".to_bytes()).hex()
+    err(e) -> e.message
+  }
+}
+
+fn test_reflection_answers_what_the_server_offers() -> ! {
+  let money = fs.read_bytes("testdata/reflect/money.desc")?
+  let orders = fs.read_bytes("testdata/reflect/orders.desc")?
+  let srv = grpc.server().unary("/shop.Orders/Get", echo).health().reflection([orders, money]).start(47439)?
+  let api = grpc.connect("127.0.0.1:47439")?
+
+  for version in ["v1", "v1alpha"] {
+    let s = api.stream("/grpc.reflection.{version}.ServerReflection/ServerReflectionInfo")?
+
+    // list_services (7)
+    let list = ask_reflection(s, str(7, ""))
+    for name in ["shop.Orders", "grpc.health.v1.Health", "grpc.reflection.v1.ServerReflection"] {
+      assert(list.contains(str(1, name).hex()), "{name} missing")
+    }
+
+    // file_containing_symbol (4): the file, then what it imports.
+    let byte_orders = field(1, orders).hex()
+    let byte_money = field(1, money).hex()
+    for symbol in ["shop.Orders", "shop.Orders.Get", "shop.Order.Line", "shop.Order.State", "shop.Order.note", "shop.taxed"] {
+      let got = ask_reflection(s, str(4, symbol))
+      assert(got.contains(byte_orders) and got.contains(byte_money), symbol)
+      assert((got.find(byte_orders) ?? 0) < (got.find(byte_money) ?? 0), "the file comes first")
+    }
+    let just_money = ask_reflection(s, str(4, "shop.Currency"))
+    assert(just_money.contains(byte_money) and not just_money.contains(byte_orders), "money only")
+
+    // file_by_filename (3)
+    assert(ask_reflection(s, str(3, "shop/money.proto")).contains(byte_money), "by name")
+    // not found: error_response (7) with NOT_FOUND (5)
+    assert(ask_reflection(s, str(3, "nope.proto")).contains("0805"), "file not found")
+    assert(ask_reflection(s, str(4, "shop.Nope")).contains("0805"), "symbol not found")
+
+    // file_containing_extension (5): Money's extension 100 is in orders.
+    let ext = field(5, str(1, "shop.Money") + varint(2 << 3) + varint(100))
+    assert(ask_reflection(s, ext).contains(byte_orders), "extension")
+    let no_ext = field(5, str(1, "shop.Money") + varint(2 << 3) + varint(150))
+    assert(ask_reflection(s, no_ext).contains("0805"), "no such extension")
+
+    // all_extension_numbers_of_type (6): 101 and 100.
+    let numbers = ask_reflection(s, str(6, "shop.Money"))
+    assert(numbers.contains("1065") and numbers.contains("1064"), numbers)
+    assert(ask_reflection(s, str(6, "shop.Nope")).contains("0805"), "no such type")
+
+    // A request asking nothing: INVALID_ARGUMENT (3).
+    assert(ask_reflection(s, str(1, "localhost")).contains("0803"), "empty request")
+    // A broken one ends the stream.
+    assert(ask_reflection(s, (Bytes.from_list([255]) ?? "".to_bytes())).contains("broken"), "broken")
+  }
+
+  // Broken descriptors are refused when starting.
+  match grpc.server().reflection([(Bytes.from_list([255]) ?? "".to_bytes())]).start(47440) {
+    ok(_) -> panic("it started")
+    err(e) -> assert(e.message.contains("broken"), e.message)
+  }
+  match grpc.server().reflection([str(2, "shop")]).start(47440) {
+    ok(_) -> panic("it started")
+    err(e) -> assert_eq(e.message, "a file descriptor without its file's name")
+  }
+  api.close()
+  srv.stop()
+}
+
+// ------------------------------------------------------------ TLS
+
+fn test_tls_and_client_certificates() -> ! {
+  let srv = grpc.server().unary("/shop.Orders/Echo", echo).start_tls(47441, "testdata/tls/server.pem", "testdata/tls/server.key")?
+  let api = grpc.dial("localhost:47441").secure().ca_file("testdata/tls/ca.pem").connect()?
+  assert_eq(text(api.call("/shop.Orders/Echo", "chiffré".to_bytes())), "chiffré")
+  // A client certificate is shown even if this server doesn't ask.
+  let with_cert = grpc.dial("localhost:47441")
+    .secure()
+    .ca_file("testdata/tls/ca.pem")
+    .client_cert("testdata/tls/client.pem", "testdata/tls/client.key")
+    .authority("orders.montreal")
+    .connect()?
+  assert_eq(text(with_cert.call("/shop.Orders/Echo", "ok".to_bytes())), "ok")
+
+  // A server this client doesn't trust.
+  match grpc.dial("localhost:47441").secure().ca_file("testdata/tls/stranger-ca.pem").connect() {
+    ok(_) -> panic("it connected")
+    err(e) -> assert_eq(grpc.code_of(e), grpc.UNAVAILABLE)
+  }
+  // TLS against a plain server, and the other way.
+  let plain = grpc.server().unary("/shop.Orders/Echo", echo).start(47442)?
+  match grpc.dial("localhost:47442").secure().ca_file("testdata/tls/ca.pem").connect_timeout(1000).connect() {
+    ok(_) -> panic("it connected")
+    err(e) -> assert_eq(grpc.code_of(e), grpc.UNAVAILABLE)
+  }
+  api.close()
+  with_cert.close()
+  plain.stop()
+  srv.stop()
+  match grpc.server().start_tls(47443, "testdata/tls/nope.pem", "testdata/tls/server.key") {
+    ok(_) -> panic("it started")
+    err(_) -> {}
+  }
+}
+
+fn test_mutual_tls_tells_who_calls() -> ! {
+  let who = fn(c: grpc.Context, _r: Bytes) -> Bytes! {
+    c.peer.to_bytes()
+  }
+  let srv = grpc.server()
+    .unary("/shop.Orders/Who", who)
+    .client_ca("testdata/tls/client-ca.pem")
+    .start_tls(47470, "testdata/tls/server.pem", "testdata/tls/server.key")?
+  let known = grpc.dial("localhost:47470")
+    .secure()
+    .ca_file("testdata/tls/ca.pem")
+    .client_cert("testdata/tls/client.pem", "testdata/tls/client.key")
+    .connect()?
+  assert_eq(text(known.call("/shop.Orders/Who", "".to_bytes())), "CN=montreal-payments")
+
+  // Without a certificate, or with one from another authority: refused.
+  match grpc.dial("localhost:47470").secure().ca_file("testdata/tls/ca.pem").connect_timeout(2000).connect() {
+    ok(c) -> assert_eq(code(c.call("/shop.Orders/Who", "".to_bytes())), grpc.UNAVAILABLE)
+    err(e) -> assert_eq(grpc.code_of(e), grpc.UNAVAILABLE)
+  }
+  let stranger = grpc.dial("localhost:47470")
+    .secure()
+    .ca_file("testdata/tls/ca.pem")
+    .client_cert("testdata/tls/stranger-client.pem", "testdata/tls/client.key")
+    .connect_timeout(2000)
+  match stranger.connect() {
+    ok(c) -> assert_eq(code(c.call("/shop.Orders/Who", "".to_bytes())), grpc.UNAVAILABLE)
+    err(e) -> assert_eq(grpc.code_of(e), grpc.UNAVAILABLE)
+  }
+  known.close()
+  srv.stop()
+
+  // Without TLS, nobody's certificate.
+  let plain = grpc.server().unary("/shop.Orders/Who", who).start(47471)?
+  let anyone = grpc.connect("localhost:47471")?
+  assert_eq(text(anyone.call("/shop.Orders/Who", "".to_bytes())), "")
+  anyone.close()
+  plain.stop()
+
+  // An authority file that can't be read stops the start.
+  match grpc.server().client_ca("testdata/tls/nope.pem").start_tls(47472, "testdata/tls/server.pem", "testdata/tls/server.key") {
+    ok(_) -> panic("it started")
+    err(_) -> {}
+  }
+}
+
+// ------------------------------------------------------------ connections
+
+fn test_a_server_stops_gracefully_or_now() -> ! {
+  let slow = fn(_c: grpc.Context, _r: Bytes) -> Bytes! {
+    time.sleep(300)
+    "finished".to_bytes()
+  }
+  let srv = grpc.server().unary("/shop.Orders/Slow", slow).start(47444)?
+  let api = grpc.connect("127.0.0.1:47444")?
+  let out: Channel[String] = channel(1)
+  spawn call_slow(api, out)
+  time.sleep(100)
+  srv.stop()
+  // The call under way ended well.
+  assert_eq(out.receive() ?? "", "finished")
+  // New calls fail: the server is gone.
+  assert_eq(code(api.call("/shop.Orders/Slow", "".to_bytes())), grpc.UNAVAILABLE)
+
+  let srv2 = grpc.server().unary("/shop.Orders/Slow", slow).grace_period(50).start(47444)?
+  let api2 = grpc.connect("127.0.0.1:47444")?
+  spawn call_slow(api2, out)
+  time.sleep(100)
+  srv2.stop_now()
+  assert(not (out.receive() ?? "").contains("finished"), "stopped now")
+  api.close()
+  api2.close()
+}
+
+fn call_slow(api: grpc.Client, out: Channel[String]) {
+  out.send(text(api.call("/shop.Orders/Slow", "".to_bytes())))
+}
+
+fn test_a_client_reconnects_and_waits_for_ready() -> ! {
+  let srv = grpc.server().unary("/shop.Orders/Echo", echo).start(47445)?
+  let api = grpc.connect("127.0.0.1:47445")?
+  assert_eq(text(api.call("/shop.Orders/Echo", "un".to_bytes())), "un")
+  srv.stop()
+  assert_eq(code(api.call("/shop.Orders/Echo", "deux".to_bytes())), grpc.UNAVAILABLE)
+  // Fails fast while waiting out the failure.
+  let e = text(api.call("/shop.Orders/Echo", "deux".to_bytes()))
+  assert(e.contains("trying again in"), e)
+
+  // wait_for_ready: the call waits for the server to come back.
+  spawn restart_later(47445, 400)
+  assert_eq(text(api.timeout(5000).wait_for_ready().call("/shop.Orders/Echo", "trois".to_bytes())), "trois")
+  api.timeout(5000).wait_for_ready().stream("/shop.Orders/Echo")?
+  api.close()
+  // Closed: calls fail at once, CANCELLED as in Go, even waiting for ready.
+  assert_eq(code(api.call("/shop.Orders/Echo", "".to_bytes())), grpc.CANCELLED)
+  assert_eq(code(api.wait_for_ready().call("/shop.Orders/Echo", "".to_bytes())), grpc.CANCELLED)
+  match grpc.connect("127.0.0.1:47446") {
+    ok(_) -> panic("it connected")
+    err(x) -> assert_eq(grpc.code_of(x), grpc.UNAVAILABLE)
+  }
+}
+
+fn restart_later(port: Int, ms: Int) {
+  time.sleep(ms)
+  match grpc.server().unary("/shop.Orders/Echo", echo).start(port) {
+    ok(r) -> {
+      time.sleep(3000)
+      r.stop()
+    }
+    err(e) -> panic(e.message)
+  }
+}
+
+fn test_keepalive_idle_and_age_limits() -> ! {
+  let srv = grpc.server()
+    .unary("/shop.Orders/Echo", echo)
+    .keepalive(100, 1000)
+    .max_idle(300)
+    .max_age(600)
+    .max_streams(10)
+    .start(47447)?
+  let api = grpc.dial("127.0.0.1:47447").keepalive(100, 1000).connect()?
+  assert_eq(text(api.call("/shop.Orders/Echo", "a".to_bytes())), "a")
+  // Idle past max_idle: the server closes it, the next call reconnects.
+  time.sleep(500)
+  assert_eq(text(api.call("/shop.Orders/Echo", "b".to_bytes())), "b")
+  // Busy past max_age: closed gracefully, calls go on.
+  for i in 0..20 {
+    assert_eq(text(api.call("/shop.Orders/Echo", "{i}".to_bytes())), "{i}")
+    time.sleep(50)
+  }
+  api.close()
+  srv.stop()
+}
+
+// ------------------------------------------------------------ mistakes
+
+fn test_settings_mistakes_say_what_is_wrong() -> ! {
+  for t in ["localhost", "localhost:0", "localhost:70000", "[::1]", ":50051"] {
+    match grpc.connect(t) {
+      ok(_) -> panic("{t} connected")
+      err(e) -> assert_eq(e.message, "`{t}` isn't host:port, like localhost:50051")
+    }
+  }
+  let srv = grpc.server().unary("/shop.Orders/Echo", echo).start(47448)?
+  let api = grpc.connect("dns:///127.0.0.1:47448")?
+  assert_eq(code(api.metadata("X-Upper", "v").call("/shop.Orders/Echo", "".to_bytes())), grpc.INVALID_ARGUMENT)
+  assert_eq(code(api.metadata("x-ok", "line\nbreak").call("/shop.Orders/Echo", "".to_bytes())), grpc.INVALID_ARGUMENT)
+  assert_eq(code(api.metadata("grpc-status", "0").call("/shop.Orders/Echo", "".to_bytes())), grpc.INVALID_ARGUMENT)
+  assert_eq(code(api.metadata_bytes("x-raw", "".to_bytes()).call("/shop.Orders/Echo", "".to_bytes())), grpc.INVALID_ARGUMENT)
+  assert_eq(text(api.metadata_bytes("x-raw-bin", (Bytes.from_list([0]) ?? "".to_bytes())).call("/shop.Orders/Echo", "ok".to_bytes())), "ok")
+  match grpc.server().start(47448) {
+    ok(_) -> panic("the port was free")
+    err(e) -> assert_eq(grpc.code_of(e), grpc.UNAVAILABLE)
+  }
+  api.close()
+  srv.stop()
+}

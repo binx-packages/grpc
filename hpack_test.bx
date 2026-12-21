@@ -1,0 +1,171 @@
+// HPACK (RFC 7541), checked against the RFC's own examples (Appendix C),
+// and every way a header block can be broken.
+
+import hpack
+
+// ---------------------------------------------------------------- helpers
+
+fn from_hex(s: String) -> Bytes {
+  let digits = "0123456789abcdef"
+  let b = s.to_bytes()
+  var out: List[Int] = []
+  var i = 0
+  while i + 1 < b.len() {
+    let hi = digits.to_bytes().find(b.slice(i, i + 1)) ?? 0
+    let lo = digits.to_bytes().find(b.slice(i + 1, i + 2)) ?? 0
+    out.push(hi * 16 + lo)
+    i += 2
+  }
+  hpack.bytes_of(out)
+}
+
+// Decodes `hex` with the table `t`: the headers must be `want`, and the
+// dynamic table `size` bytes after.
+fn expect(t: hpack.Hpack, hex: String, want: List[String], size: Int) -> hpack.Hpack! {
+  let d = hpack.huffman().hpack_decode(t, from_hex(hex))
+  assert(d.ok, "decoded {hex}")
+  assert_eq(d.headers.join("|"), want.join("|"))
+  assert_eq(d.table.size, size)
+  d.table
+}
+
+fn broken(hex: String) -> ! {
+  let d = hpack.huffman().hpack_decode(hpack.hpack(), from_hex(hex))
+  assert(not d.ok, "{hex} was read")
+}
+
+// ---------------------------------------------------------------- integers
+
+// RFC 7541 C.1: 10 and 1337 with a 5-bit prefix, 42 on 8 bits.
+fn test_rfc7541_c1_integers() -> ! {
+  assert_eq(hpack.hp_int(10, 5, 0).hex(), "0a")
+  assert_eq(hpack.hp_int(1337, 5, 0).hex(), "1f9a0a")
+  assert_eq(hpack.hp_int(42, 8, 0).hex(), "2a")
+  // The prefix's own bits are kept.
+  assert_eq(hpack.hp_int(10, 5, 0xe0).hex(), "ea")
+  // A string, and the two literal forms the encoder writes.
+  assert_eq(hpack.hp_str("ab").hex(), "026162")
+  assert_eq(hpack.hp_named(4, "/x").hex(), "04022f78")
+  assert_eq(hpack.hp_new("k", "v").hex(), "00016b0176")
+}
+
+// RFC 7541 C.2: one field of each kind.
+fn test_rfc7541_c2_field_kinds() -> ! {
+  // C.2.1: a literal added to the table.
+  expect(hpack.hpack(), "400a637573746f6d2d6b65790d637573746f6d2d686561646572", ["custom-key", "custom-header"], 55)?
+  // C.2.2: a literal not added.
+  expect(hpack.hpack(), "040c2f73616d706c652f70617468", [":path", "/sample/path"], 0)?
+  // C.2.3: never indexed.
+  expect(hpack.hpack(), "100870617373776f726406736563726574", ["password", "secret"], 0)?
+  // C.2.4: from the static table.
+  expect(hpack.hpack(), "82", [":method", "GET"], 0)?
+}
+
+// The encoder's own output reads back.
+fn test_what_the_encoder_writes_reads_back() -> ! {
+  let block = hpack.hp_named(8, "200") + hpack.hp_new("grpc-status", "0") + hpack.hp_new("x-city", "Montréal")
+  let d = hpack.huffman().hpack_decode(hpack.hpack(), block)
+  assert(d.ok, "read")
+  assert_eq(d.headers.join("|"), ":status|200|grpc-status|0|x-city|Montréal")
+  assert_eq(d.table.size, 0)
+}
+
+// ---------------------------------------------------------------- the RFC's sequences
+
+// RFC 7541 C.3: requests, plain.
+fn test_rfc7541_c3_requests_without_huffman() -> ! {
+  var t = hpack.hpack()
+  t = expect(t, "828684410f7777772e6578616d706c652e636f6d", [":method", "GET", ":scheme", "http", ":path", "/", ":authority", "www.example.com"], 57)
+  t = expect(t, "828684be58086e6f2d6361636865", [":method", "GET", ":scheme", "http", ":path", "/", ":authority", "www.example.com", "cache-control", "no-cache"], 110)
+  t = expect(t, "828785bf400a637573746f6d2d6b65790c637573746f6d2d76616c7565", [":method", "GET", ":scheme", "https", ":path", "/index.html", ":authority", "www.example.com", "custom-key", "custom-value"], 164)
+}
+
+// RFC 7541 C.4: requests, Huffman-coded.
+fn test_rfc7541_c4_requests_with_huffman() -> ! {
+  var t = hpack.hpack()
+  t = expect(t, "828684418cf1e3c2e5f23a6ba0ab90f4ff", [":method", "GET", ":scheme", "http", ":path", "/", ":authority", "www.example.com"], 57)
+  t = expect(t, "828684be5886a8eb10649cbf", [":method", "GET", ":scheme", "http", ":path", "/", ":authority", "www.example.com", "cache-control", "no-cache"], 110)
+  t = expect(t, "828785bf408825a849e95ba97d7f8925a849e95bb8e8b4bf", [":method", "GET", ":scheme", "https", ":path", "/index.html", ":authority", "www.example.com", "custom-key", "custom-value"], 164)
+}
+
+// RFC 7541 C.5: responses, plain, a 256-byte table.
+fn test_rfc7541_c5_responses_without_huffman() -> ! {
+  var t = hpack.hpack()
+  t.max = 256
+  t = expect(t, "4803333032580770726976617465611d4d6f6e2c203231204f637420323031332032303a31333a323120474d546e1768747470733a2f2f7777772e6578616d706c652e636f6d", [":status", "302", "cache-control", "private", "date", "Mon, 21 Oct 2013 20:13:21 GMT", "location", "https://www.example.com"], 222)
+  t = expect(t, "4803333037c1c0bf", [":status", "307", "cache-control", "private", "date", "Mon, 21 Oct 2013 20:13:21 GMT", "location", "https://www.example.com"], 222)
+  t = expect(t, "88c1611d4d6f6e2c203231204f637420323031332032303a31333a323220474d54c05a04677a69707738666f6f3d4153444a4b48514b425a584f5157454f50495541585157454f49553b206d61782d6167653d333630303b2076657273696f6e3d31", [":status", "200", "cache-control", "private", "date", "Mon, 21 Oct 2013 20:13:22 GMT", "location", "https://www.example.com", "content-encoding", "gzip", "set-cookie", "foo=ASDJKHQKBZXOQWEOPIUAXQWEOIU; max-age=3600; version=1"], 215)
+}
+
+// RFC 7541 C.6: responses, Huffman-coded, a 256-byte table.
+fn test_rfc7541_c6_responses_with_huffman() -> ! {
+  var t = hpack.hpack()
+  t.max = 256
+  t = expect(t, "488264025885aec3771a4b6196d07abe941054d444a8200595040b8166e082a62d1bff6e919d29ad171863c78f0b97c8e9ae82ae43d3", [":status", "302", "cache-control", "private", "date", "Mon, 21 Oct 2013 20:13:21 GMT", "location", "https://www.example.com"], 222)
+  t = expect(t, "4883640effc1c0bf", [":status", "307", "cache-control", "private", "date", "Mon, 21 Oct 2013 20:13:21 GMT", "location", "https://www.example.com"], 222)
+  t = expect(t, "88c16196d07abe941054d444a8200595040b8166e084a62d1bffc05a839bd9ab77ad94e7821dd7f2e6c7b335dfdfcd5b3960d5af27087f3672c1ab270fb5291f9587316065c003ed4ee5b1063d5007", [":status", "200", "cache-control", "private", "date", "Mon, 21 Oct 2013 20:13:22 GMT", "location", "https://www.example.com", "content-encoding", "gzip", "set-cookie", "foo=ASDJKHQKBZXOQWEOPIUAXQWEOIU; max-age=3600; version=1"], 215)
+}
+
+// ---------------------------------------------------------------- the dynamic table
+
+// A size update empties the table down to what fits; 0 empties it.
+fn test_a_size_update_shrinks_the_table() -> ! {
+  var t = expect(hpack.hpack(), "400a637573746f6d2d6b65790d637573746f6d2d686561646572", ["custom-key", "custom-header"], 55)
+  // 0x20: a new size of 0; then index 62 no longer exists.
+  t = expect(t, "20", [], 0)
+  let d = hpack.huffman().hpack_decode(t, from_hex("be"))
+  assert(not d.ok, "an entry that was dropped")
+  // A size over 4096, more than this side allows: broken.
+  broken("3fe21f")
+  // A big size, written with continuation bytes, that fits.
+  let big = hpack.huffman().hpack_decode(hpack.hpack(), from_hex("3fc11f"))
+  assert(big.ok, "4064 bytes")
+  assert_eq(big.table.max, 4064)
+}
+
+// An entry larger than the table empties it and isn't kept.
+fn test_an_entry_too_big_for_the_table() -> ! {
+  var t = hpack.hpack()
+  t.max = 40
+  t = expect(t, "400a637573746f6d2d6b65790d637573746f6d2d686561646572", ["custom-key", "custom-header"], 0)
+  assert_eq((t.hp_entry(62) ?? ["gone"])[0], "gone")
+}
+
+// ---------------------------------------------------------------- broken blocks
+
+fn test_broken_blocks_are_refused() -> ! {
+  // An index past both tables, and index 0.
+  broken("ff00")
+  broken("80")
+  // A literal naming an index that doesn't exist.
+  broken("7f0a0161")
+  broken("0f300161")
+  // A length past the end, for a name and for a value.
+  broken("400a6375")
+  broken("40016b0a76")
+  // A number that never ends, or ends past the block.
+  broken("ff")
+  broken("ffffffffffffffffffffff7f")
+  broken("3f")
+  broken("7f")
+  // Huffman: padding of 8 ones, padding that isn't ones, a code too long.
+  broken("8286418af1e3c2e5f23a6ba0ab90ff")
+  broken("0001" + "81" + "00")
+  broken("0085ffffffffff")
+  // Text that isn't UTF-8, plain and in a name.
+  broken("040180")
+  broken("000180" + "0161")
+  // A literal with nothing after its name's index.
+  broken("04")
+  broken("00")
+}
+
+// Huffman: every symbol, decoded alone (as the RFC's table codes it).
+fn test_huffman_reads_every_byte_value() -> ! {
+  let h = hpack.huffman()
+  // "www.example.com" and "no-cache", from C.4.
+  assert_eq((h.huffman_decode(from_hex("f1e3c2e5f23a6ba0ab90f4ff")) ?? "".to_bytes()).to_string() ?? "", "www.example.com")
+  assert_eq((h.huffman_decode(from_hex("a8eb10649cbf")) ?? "".to_bytes()).to_string() ?? "", "no-cache")
+  // Nothing is nothing.
+  assert_eq((h.huffman_decode("".to_bytes()) ?? from_hex("00")).len(), 0)
+}

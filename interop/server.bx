@@ -1,0 +1,126 @@
+// gRPC's TestService, written with the code `binx protoc` makes, for Go's
+// official test client: `binx run server.bx <port>` (run.sh).
+
+import empty_pb
+import grpc
+import messages_pb
+import os
+import test_pb
+import time
+
+fn zeros(n: Int) -> Bytes {
+  Bytes.from_list(List.filled(n, 0)) ?? "".to_bytes()
+}
+
+fn payload(n: Int) -> messages_pb.Payload {
+  messages_pb.Payload(body: zeros(n))
+}
+
+fn echo_status(st: messages_pb.EchoStatus?) -> ! {
+  match st {
+    some(s) -> {
+      if s.code != 0 {
+        return Failed(s.message, grpc.code(s.code))
+      }
+    }
+    none -> {}
+  }
+}
+
+fn unary(c: grpc.Context, req: messages_pb.SimpleRequest) -> messages_pb.SimpleResponse! {
+  match c.metadata.get("x-grpc-test-echo-initial") {
+    some(v) -> c.set_header("x-grpc-test-echo-initial", v)?
+    none -> {}
+  }
+  match c.metadata.get("x-grpc-test-echo-trailing-bin") {
+    some(v) -> c.set_trailer("x-grpc-test-echo-trailing-bin", v)?
+    none -> {}
+  }
+  echo_status(req.response_status)?
+  messages_pb.SimpleResponse(payload: payload(req.response_size))
+}
+
+fn outputs(_c: grpc.Context, req: messages_pb.StreamingOutputCallRequest, s: test_pb.TestServiceStreamingOutputCallServerStream) -> ! {
+  echo_status(req.response_status)?
+  for p in req.response_parameters {
+    if p.interval_us > 0 {
+      time.sleep(p.interval_us / 1000)
+    }
+    s.send(messages_pb.StreamingOutputCallResponse(payload: payload(p.size)))?
+  }
+}
+
+fn inputs(s: test_pb.TestServiceStreamingInputCallServerStream) -> messages_pb.StreamingInputCallResponse! {
+  var total = 0
+  while true {
+    match s.receive()? {
+      some(req) -> {
+        match req.payload {
+          some(p) -> total += p.body.len()
+          none -> {}
+        }
+      }
+      none -> break
+    }
+  }
+  messages_pb.StreamingInputCallResponse(aggregated_payload_size: total)
+}
+
+fn duplex(s: test_pb.TestServiceFullDuplexCallServerStream) -> ! {
+  match s.context().metadata.get("x-grpc-test-echo-initial") {
+    some(v) -> s.set_header("x-grpc-test-echo-initial", v)?
+    none -> {}
+  }
+  match s.context().metadata.get("x-grpc-test-echo-trailing-bin") {
+    some(v) -> s.set_trailer("x-grpc-test-echo-trailing-bin", v)?
+    none -> {}
+  }
+  while true {
+    match s.receive()? {
+      some(req) -> {
+        echo_status(req.response_status)?
+        for p in req.response_parameters {
+          s.send(messages_pb.StreamingOutputCallResponse(payload: payload(p.size)))?
+        }
+      }
+      none -> break
+    }
+  }
+}
+
+fn half(s: test_pb.TestServiceHalfDuplexCallServerStream) -> ! {
+  var all: List[messages_pb.StreamingOutputCallRequest] = []
+  while true {
+    match s.receive()? {
+      some(req) -> all.push(req)
+      none -> break
+    }
+  }
+  for req in all {
+    for p in req.response_parameters {
+      s.send(messages_pb.StreamingOutputCallResponse(payload: payload(p.size)))?
+    }
+  }
+}
+
+fn main() -> ! {
+  let port = os.args()[0].to_int() ?? 50051
+  let service = test_pb.TestServiceServer(
+    empty_call: fn(_c: grpc.Context, _r: empty_pb.Empty) -> empty_pb.Empty! {
+    empty_pb.Empty()
+  },
+    unary_call: unary,
+    cacheable_unary_call: unary,
+    streaming_output_call: outputs,
+    streaming_input_call: inputs,
+    full_duplex_call: duplex,
+    half_duplex_call: half,
+    unimplemented_call: fn(_c: grpc.Context, _r: empty_pb.Empty) -> empty_pb.Empty! {
+    Failed("not here", grpc.code(grpc.UNIMPLEMENTED))
+  },
+  )
+  test_pb.add_test_service(grpc.server(), service)
+    .health()
+    .reflection([test_pb.file_descriptor(), messages_pb.file_descriptor(), empty_pb.file_descriptor()])
+    .serve(port)
+}

@@ -1,0 +1,231 @@
+// gRPC's interop cases (grpc/doc/interop-test-descriptions.md), as a
+// client of Go's official test server: `binx run client.bx <port>` (run.sh).
+
+import grpc
+import messages_pb
+import empty_pb
+import os
+
+let SVC = "/grpc.testing.TestService/"
+
+fn zeros(n: Int) -> Bytes {
+  Bytes.from_list(List.filled(n, 0)) ?? "".to_bytes()
+}
+
+fn payload(n: Int) -> messages_pb.Payload {
+  messages_pb.Payload(body: zeros(n))
+}
+
+fn size_of(p: messages_pb.Payload?) -> Int {
+  match p {
+    some(x) -> x.body.len()
+    none -> -1
+  }
+}
+
+fn check(name: String, good: Bool, why: String) {
+  if good {
+    print("PASS {name}")
+  } else {
+    print("FAIL {name}: {why}")
+  }
+}
+
+fn params(sizes: List[Int]) -> List[messages_pb.ResponseParameters] {
+  var out: List[messages_pb.ResponseParameters] = []
+  for s in sizes {
+    out.push(messages_pb.ResponseParameters(size: s))
+  }
+  out
+}
+
+fn empty_unary(api: grpc.Client) -> ! {
+  let e = api.call(SVC + "EmptyCall", empty_pb.Empty().encode())?
+  check("empty_unary", e.len() == 0, "{e.len()} bytes back")
+}
+
+fn large_unary(api: grpc.Client) -> ! {
+  let req = messages_pb.SimpleRequest(response_size: 314159, payload: payload(271828))
+  let res = messages_pb.decode_simple_response(api.call(SVC + "UnaryCall", req.encode())?)?
+  check("large_unary", size_of(res.payload) == 314159, "{size_of(res.payload)}")
+}
+
+fn client_streaming(api: grpc.Client) -> ! {
+  let s = api.stream(SVC + "StreamingInputCall")?
+  for n in [27182, 8, 1828, 45904] {
+    s.send(messages_pb.StreamingInputCallRequest(payload: payload(n)).encode())?
+  }
+  s.close_send()?
+  let res = messages_pb.decode_streaming_input_call_response(s.receive()? ?? "".to_bytes())?
+  let end = s.receive()?
+  let ended = match end {
+    some(_) -> false
+    none -> true
+  }
+  check("client_streaming", res.aggregated_payload_size == 74922 and ended, "{res.aggregated_payload_size}")
+}
+
+fn server_streaming(api: grpc.Client) -> ! {
+  let req = messages_pb.StreamingOutputCallRequest(response_parameters: params([31415, 9, 2653, 58979]))
+  let s = api.stream(SVC + "StreamingOutputCall")?
+  s.send(req.encode())?
+  s.close_send()?
+  var sizes: List[Int] = []
+  while true {
+    match s.receive()? {
+      some(b) -> sizes.push(size_of(messages_pb.decode_streaming_output_call_response(b)?.payload))
+      none -> break
+    }
+  }
+  check("server_streaming", sizes.len() == 4 and sizes[0] == 31415 and sizes[1] == 9 and sizes[2] == 2653 and sizes[3] == 58979, "{sizes.len()} answers")
+}
+
+fn ping_pong(api: grpc.Client) -> ! {
+  let s = api.stream(SVC + "FullDuplexCall")?
+  let out = [31415, 9, 2653, 58979]
+  let ins = [27182, 8, 1828, 45904]
+  var good = true
+  for i in 0..4 {
+    let req = messages_pb.StreamingOutputCallRequest(response_parameters: params([out[i]]), payload: payload(ins[i]))
+    s.send(req.encode())?
+    let res = messages_pb.decode_streaming_output_call_response(s.receive()? ?? "".to_bytes())?
+    good = good and size_of(res.payload) == out[i]
+  }
+  s.close_send()?
+  let end = s.receive()?
+  let ended = match end {
+    some(_) -> false
+    none -> true
+  }
+  check("ping_pong", good and ended, "sizes or end differ")
+}
+
+fn empty_stream(api: grpc.Client) -> ! {
+  let s = api.stream(SVC + "FullDuplexCall")?
+  s.close_send()?
+  let end = s.receive()?
+  let ended = match end {
+    some(_) -> false
+    none -> true
+  }
+  check("empty_stream", ended, "a message came back")
+}
+
+fn timeout_on_sleeping_server(api: grpc.Client) -> ! {
+  let s = api.timeout(1).stream(SVC + "FullDuplexCall") catch e {
+    check("timeout_on_sleeping_server", grpc.code_of(e) == grpc.DEADLINE_EXCEEDED, "{grpc.code_name(grpc.code_of(e))}: {e.message}")
+    return
+  }
+  let req = messages_pb.StreamingOutputCallRequest(payload: payload(27182))
+  match s.send(req.encode()) {
+    ok -> {}
+    err(_) -> {}
+  }
+  match s.receive() {
+    ok(_) -> check("timeout_on_sleeping_server", false, "no failure")
+    err(e) -> check("timeout_on_sleeping_server", grpc.code_of(e) == grpc.DEADLINE_EXCEEDED, "{grpc.code_name(grpc.code_of(e))}: {e.message}")
+  }
+}
+
+fn cancel_after_begin(api: grpc.Client) -> ! {
+  let s = api.stream(SVC + "StreamingInputCall")?
+  s.cancel()
+  match s.receive() {
+    ok(_) -> check("cancel_after_begin", false, "no failure")
+    err(e) -> check("cancel_after_begin", grpc.code_of(e) == grpc.CANCELLED, "{grpc.code_name(grpc.code_of(e))}: {e.message}")
+  }
+}
+
+fn cancel_after_first_response(api: grpc.Client) -> ! {
+  let s = api.stream(SVC + "FullDuplexCall")?
+  let req = messages_pb.StreamingOutputCallRequest(response_parameters: params([31415]), payload: payload(27182))
+  s.send(req.encode())?
+  s.receive()?
+  s.cancel()
+  match s.receive() {
+    ok(_) -> check("cancel_after_first_response", false, "no failure")
+    err(e) -> check("cancel_after_first_response", grpc.code_of(e) == grpc.CANCELLED, "{grpc.code_name(grpc.code_of(e))}")
+  }
+}
+
+fn status_code_and_message(api: grpc.Client) -> ! {
+  let status = messages_pb.EchoStatus(code: 2, message: "test status message")
+  let req = messages_pb.SimpleRequest(response_status: status)
+  match api.call(SVC + "UnaryCall", req.encode()) {
+    ok(_) -> check("status_code_and_message (unary)", false, "no failure")
+    err(e) -> check("status_code_and_message (unary)", grpc.code_of(e) == 2 and e.message == "test status message", "{grpc.code_of(e)} {e.message}")
+  }
+  let s = api.stream(SVC + "FullDuplexCall")?
+  s.send(messages_pb.StreamingOutputCallRequest(response_status: status).encode())?
+  s.close_send()?
+  match s.receive() {
+    ok(_) -> check("status_code_and_message (stream)", false, "no failure")
+    err(e) -> check("status_code_and_message (stream)", grpc.code_of(e) == 2 and e.message == "test status message", "{grpc.code_of(e)} {e.message}")
+  }
+}
+
+fn special_status_message(api: grpc.Client) -> ! {
+  let text = "\t\ntest with whitespace\r\nand Unicode BMP ☺ and non-BMP 😈\t\n"
+  let req = messages_pb.SimpleRequest(response_status: messages_pb.EchoStatus(code: 2, message: text))
+  match api.call(SVC + "UnaryCall", req.encode()) {
+    ok(_) -> check("special_status_message", false, "no failure")
+    err(e) -> check("special_status_message", grpc.code_of(e) == 2 and e.message == text, "`{e.message}`")
+  }
+}
+
+fn custom_metadata(api: grpc.Client) -> ! {
+  let trailing = Bytes.from_list([171, 171, 171]) ?? "".to_bytes()
+  let call = api.metadata("x-grpc-test-echo-initial", "test_initial_metadata_value").metadata_bytes("x-grpc-test-echo-trailing-bin", trailing)
+  let req = messages_pb.SimpleRequest(response_size: 314159, payload: payload(271828))
+  let r = call.call_full(SVC + "UnaryCall", req.encode())?
+  let initial = r.headers.get("x-grpc-test-echo-initial") ?? ""
+  let trail = r.trailers.bytes("x-grpc-test-echo-trailing-bin") ?? "".to_bytes()
+  check("custom_metadata (unary)", initial == "test_initial_metadata_value" and trail == trailing, "`{initial}` {trail.hex()}")
+
+  let s = call.stream(SVC + "FullDuplexCall")?
+  s.send(messages_pb.StreamingOutputCallRequest(response_parameters: params([314159]), payload: payload(271828)).encode())?
+  s.close_send()?
+  while true {
+    match s.receive()? {
+      some(_) -> {}
+      none -> break
+    }
+  }
+  let h = s.headers().get("x-grpc-test-echo-initial") ?? ""
+  let t = s.trailers().bytes("x-grpc-test-echo-trailing-bin") ?? "".to_bytes()
+  check("custom_metadata (stream)", h == "test_initial_metadata_value" and t == trailing, "`{h}` {t.hex()}")
+}
+
+fn unimplemented_method(api: grpc.Client) -> ! {
+  match api.call(SVC + "UnimplementedCall", empty_pb.Empty().encode()) {
+    ok(_) -> check("unimplemented_method", false, "no failure")
+    err(e) -> check("unimplemented_method", grpc.code_of(e) == grpc.UNIMPLEMENTED, "{grpc.code_of(e)} {e.message}")
+  }
+}
+
+fn unimplemented_service(api: grpc.Client) -> ! {
+  match api.call("/grpc.testing.UnimplementedService/UnimplementedCall", empty_pb.Empty().encode()) {
+    ok(_) -> check("unimplemented_service", false, "no failure")
+    err(e) -> check("unimplemented_service", grpc.code_of(e) == grpc.UNIMPLEMENTED, "{grpc.code_of(e)} {e.message}")
+  }
+}
+
+fn main() -> ! {
+  let port = os.args()[0]
+  let api = grpc.connect("localhost:{port}")?
+  empty_unary(api)?
+  large_unary(api)?
+  client_streaming(api)?
+  server_streaming(api)?
+  ping_pong(api)?
+  empty_stream(api)?
+  timeout_on_sleeping_server(api)?
+  cancel_after_begin(api)?
+  cancel_after_first_response(api)?
+  status_code_and_message(api)?
+  special_status_message(api)?
+  custom_metadata(api)?
+  unimplemented_method(api)?
+  unimplemented_service(api)?
+  api.close()
+}

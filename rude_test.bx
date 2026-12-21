@@ -1,0 +1,212 @@
+/*
+  Clients that break gRPC's rules, and how a server takes it: a GET, a
+  form instead of gRPC, a broken grpc-timeout, an unknown compression,
+  broken or oversized messages, trailers from the client. Each rude
+  client speaks HTTP/2 correctly (the h2 layer) and asks badly on purpose.
+*/
+
+import gzip
+import grpc
+import h2
+import net
+import time
+
+// ---------------------------------------------------------------- a rude client
+
+let ASK = [":method", "POST", ":scheme", "http", ":path", "/shop.Orders/Get", ":authority", "localhost", "content-type", "application/grpc", "te", "trailers"]
+
+// The request headers with one changed or added.
+fn with(fields: List[String], name: String, value: String) -> List[String] {
+  var out: List[String] = []
+  var found = false
+  var i = 0
+  while i + 1 < fields.len() {
+    out.push(fields[i])
+    if fields[i] == name {
+      out.push(value)
+      found = true
+    } else {
+      out.push(fields[i + 1])
+    }
+    i += 2
+  }
+  if not found {
+    out.push(name)
+    out.push(value)
+  }
+  out
+}
+
+fn frame(flag: Int, length: Int, body: Bytes) -> Bytes {
+  (Bytes.from_list([flag, (length >> 24) & 255, (length >> 16) & 255, (length >> 8) & 255, length & 255]) ?? "".to_bytes()) + body
+}
+
+fn value(fields: List[String], name: String) -> String {
+  var i = 0
+  while i + 1 < fields.len() {
+    if fields[i] == name {
+      return fields[i + 1]
+    }
+    i += 2
+  }
+  ""
+}
+
+/*
+  Sends `body` with `fields` (then trailers of its own, if `trailers`),
+  and tells how the server answered: "HTTP status, grpc-status, message
+  and the answer's bytes".
+*/
+fn ask(port: Int, fields: List[String], body: Bytes, trailers: Bool) -> String {
+  ask_then(port, fields, body, trailers, "".to_bytes(), 0)
+}
+
+/*
+  `ask`, and then: `more` sent once the answer ended (to a server that
+  stopped listening), and the connection kept `stay_ms` longer.
+*/
+fn ask_then(port: Int, fields: List[String], body: Bytes, trailers: Bool, more: Bytes, stay_ms: Int) -> String {
+  let c = net.connect("localhost", port) ?? panic("can't connect")
+  let inbox = h2.start(h2.Link(plain: c), h2.Options(), none)
+  let notes: Channel[h2.Note] = channel(10)
+  inbox.send(h2.Open(fields, false, notes))
+  var stream = 0
+  var status = ""
+  var grpc_status = ""
+  var message = ""
+  var data = "".to_bytes()
+  while true {
+    match notes.receive_within(5000) ?? panic("no answer") {
+      Opened(id, mgr) -> {
+        stream = id
+        mgr.send(h2.Send(id, body, not trailers))
+        if trailers {
+          mgr.send(h2.Head(id, ["x-done", "yes"], true))
+        }
+      }
+      Headers(f, end) -> {
+        if status == "" {
+          status = value(f, ":status")
+        }
+        if value(f, "grpc-status") != "" {
+          grpc_status = value(f, "grpc-status")
+          message = value(f, "grpc-message")
+        }
+        if end {
+          break
+        }
+      }
+      Data(b, end) -> {
+        data = data + b
+        if end {
+          break
+        }
+      }
+      Reset(code) -> {
+        status = "reset {code}"
+        break
+      }
+      _ -> {}
+    }
+  }
+  if more.len() > 0 {
+    inbox.send(h2.Send(stream, more, true))
+  }
+  if stay_ms > 0 {
+    time.sleep(stay_ms)
+  }
+  inbox.send(h2.Shut(true))
+  if grpc_status == "" {
+    return status
+  }
+  "{status} {grpc_status} {message} {data.len()}"
+}
+
+fn echo(_c: grpc.Context, request: Bytes) -> Bytes! {
+  request
+}
+
+// Reads every message, then answers how many came.
+fn count(s: grpc.ServerStream) -> ! {
+  var n = 0
+  while true {
+    match s.receive()? {
+      some(_) -> n += 1
+      none -> break
+    }
+  }
+  s.send("{n}".to_bytes())?
+}
+
+fn server(port: Int) -> grpc.Running! {
+  grpc.server()
+    .unary("/shop.Orders/Get", echo)
+    .stream("/shop.Orders/Count", count)
+    .stream("/shop.Orders/Done", fn(_s: grpc.ServerStream) -> ! {})
+    .stream("/shop.Orders/Slow", fn(_s: grpc.ServerStream) -> ! {
+    time.sleep(300)
+  })
+    .max_receive(30)
+    .start(port)
+}
+
+// ---------------------------------------------------------------- the tests
+
+fn test_requests_that_arent_grpc() -> ! {
+  let r = server(47721)?
+  assert_eq(ask(47721, with(ASK, ":method", "GET"), "".to_bytes(), false), "405")
+  assert_eq(ask(47721, with(ASK, "content-type", "application/x-www-form-urlencoded"), "".to_bytes(), false), "415")
+  r.stop()
+}
+
+fn test_broken_settings_in_the_request() -> ! {
+  let r = server(47722)?
+  let ok = frame(0, 2, "hi".to_bytes())
+  assert_eq(ask(47722, with(ASK, "grpc-timeout", "5x"), ok, false), "200 13 a grpc-timeout that isn't one: `5x` 0")
+  assert_eq(ask(47722, with(ASK, "grpc-encoding", "snappy"), ok, false), "200 12 messages compressed with snappy aren't supported (gzip is) 0")
+  // Both right: the answer comes.
+  assert_eq(ask(47722, with(ASK, "grpc-timeout", "2S"), ok, false), "200 0  7")
+  r.stop()
+}
+
+fn test_broken_unary_requests() -> ! {
+  let r = server(47723)?
+  assert_eq(ask(47723, ASK, frame(2, 2, "hi".to_bytes()), false), "200 13 a message with a broken compression flag 0")
+  // Its length says 100: over the 30 this server takes.
+  assert_eq(ask(47723, ASK, frame(0, 100, "hi".to_bytes()), false), "200 8 a request of 100 bytes, over the 30 this server accepts 0")
+  assert_eq(ask(47723, ASK, frame(0, 1, "a".to_bytes()) + frame(0, 1, "b".to_bytes()), false), "200 13 a unary call takes exactly one message, and got 2 0")
+  let gz = with(ASK, "grpc-encoding", "gzip")
+  assert_eq(ask(47723, gz, frame(1, 4, "nope".to_bytes()), false).starts_with("200 13 a compressed message gzip can't read"), true)
+  // gzip that reads, and trailers from the client: the answer comes.
+  let packed = gzip.compress("hi".to_bytes())
+  assert_eq(ask(47723, gz, frame(1, packed.len(), packed), true), "200 0  7")
+  r.stop()
+}
+
+fn test_broken_streams() -> ! {
+  let r = server(47724)?
+  let count_path = with(ASK, ":path", "/shop.Orders/Count")
+  // Trailers end the client's side like END_STREAM.
+  assert_eq(ask(47724, count_path, frame(0, 1, "a".to_bytes()) + frame(0, 1, "b".to_bytes()), true), "200 0  6")
+  // The last message is cut off.
+  assert_eq(ask(47724, count_path, frame(0, 1, "a".to_bytes()) + frame(0, 5, "b".to_bytes()), false), "200 13 the client's last message was cut off 0")
+  assert_eq(ask(47724, count_path, frame(2, 1, "a".to_bytes()), false), "200 13 a message with a broken compression flag 0")
+  assert_eq(ask(47724, count_path, frame(0, 50, "a".to_bytes()), false), "200 8 a message of 50 bytes, over the 30 allowed 0")
+  assert_eq(ask(47724, with(count_path, "grpc-encoding", "gzip"), frame(1, 4, "nope".to_bytes()), false).starts_with("200 13 a compressed message gzip can't read"), true)
+  r.stop()
+}
+
+fn test_requests_after_the_answer_or_to_no_method() -> ! {
+  let r = server(47725)?
+  // A path that isn't /service/method.
+  assert_eq(ask(47725, with(ASK, ":path", "/nothing"), frame(0, 1, "a".to_bytes()), false).starts_with("200 12 "), true)
+  // The server ended the call; the client's messages that come after are
+  // dropped (and its window given back).
+  let done = with(ASK, ":path", "/shop.Orders/Done")
+  assert_eq(ask_then(47725, done, frame(0, 1, "a".to_bytes()), true, frame(0, 1, "b".to_bytes()), 100), "200 0  0")
+  // A broken message ends the call at once; the handler, still running,
+  // ends later without changing that.
+  let slow = with(ASK, ":path", "/shop.Orders/Slow")
+  assert_eq(ask_then(47725, slow, frame(2, 1, "a".to_bytes()), false, "".to_bytes(), 500), "200 13 a message with a broken compression flag 0")
+  r.stop()
+}

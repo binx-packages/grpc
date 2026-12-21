@@ -1,0 +1,695 @@
+// HTTP/2 (RFC 9113) against a peer written by hand: every frame a broken
+// or hostile peer may send, and what the protocol says must happen. Well
+// behaved peers (gRPC's own, in calls_test.bx) never send most of these.
+
+import h2
+import hpack
+import net
+import process
+import time
+
+// ---------------------------------------------------------------- a raw peer
+
+// The bytes of a list of numbers.
+fn b(list: List[Int]) -> Bytes {
+  hpack.bytes_of(list)
+}
+
+fn frame(kind: Int, flags: Int, stream: Int, payload: Bytes) -> Bytes {
+  h2.frame_bytes(kind, flags, stream, payload)
+}
+
+// What the raw peer read: frames, and whether the connection then closed.
+type Heard {
+  frames: List[h2.Frame]
+  closed: Bool
+
+  // The error code of the GOAWAY heard, or -1.
+  fn goaway(self) -> Int {
+    for f in self.frames {
+      if f.kind == h2.GOAWAY {
+        return f.payload.uint32_be(4)
+      }
+    }
+    -1
+  }
+
+  // The error code of the RST_STREAM heard on `stream`, or -1.
+  fn reset(self, stream: Int) -> Int {
+    for f in self.frames {
+      if f.kind == h2.RST_STREAM and f.stream == stream {
+        return f.payload.uint32_be(0)
+      }
+    }
+    -1
+  }
+
+  // How many frames of `kind`.
+  fn count(self, kind: Int) -> Int {
+    var n = 0
+    for f in self.frames {
+      if f.kind == kind {
+        n += 1
+      }
+    }
+    n
+  }
+}
+
+// Reads for `ms` (or until the connection closes): every whole frame.
+fn hear(c: net.Conn, ms: Int) -> Heard {
+  var buf = "".to_bytes()
+  var closed = false
+  let until = time.now_ms() + ms
+  while time.now_ms() < until {
+    match c.read_bytes_within(until - time.now_ms()) {
+      ok(got) -> {
+        match got {
+          some(x) -> buf = buf + x
+          none -> {
+            closed = true
+            break
+          }
+        }
+      }
+      err(_) -> break
+    }
+  }
+  var frames: List[h2.Frame] = []
+  var at = 0
+  while buf.len() - at >= 9 {
+    let n = buf.byte(at) << 16 | buf.byte(at + 1) << 8 | buf.byte(at + 2)
+    if buf.len() - at < 9 + n {
+      break
+    }
+    let stream = (buf.byte(at + 5) & 127) << 24 | buf.byte(at + 6) << 16 | buf.byte(at + 7) << 8 | buf.byte(at + 8)
+    frames.push(h2.Frame(buf.byte(at + 3), buf.byte(at + 4), stream, buf.slice(at + 9, at + 9 + n)))
+    at += 9 + n
+  }
+  Heard(frames, closed)
+}
+
+// A request's header block (HPACK, as the encoder writes it).
+fn request_block() -> Bytes {
+  hpack.hp_named(2, "POST") + hpack.hp_named(4, "/shop.Orders/Get") + hpack.hp_named(6, "http") + hpack.hp_named(1, "localhost")
+}
+
+// ---------------------------------------------------------------- a server's side
+
+// A server-side manager on one end, the raw client on the other, after
+// the preface and both SETTINGS.
+type ServerSide {
+  raw: net.Conn
+  inbox: Channel[h2.Event]
+  arrivals: Channel[h2.Arrival]
+}
+
+fn server_side(port: Int, options: h2.Options, preface: Bool) -> ServerSide! {
+  let l = match net.listen(port) {
+    some(x) -> x
+    none -> return Unavailable("can't listen on {port}")
+  }
+  let raw = net.connect("127.0.0.1", port)?
+  let conn = match l.accept() {
+    some(x) -> x
+    none -> return Unavailable("no connection")
+  }
+  l.close_listener()
+  let arrivals: Channel[h2.Arrival] = channel(100)
+  let inbox = h2.start(h2.Link(plain: conn), options, arrivals)
+  if preface {
+    raw.write_bytes(h2.PREFACE.to_bytes() + frame(h2.SETTINGS, 0, 0, "".to_bytes()))
+  }
+  ServerSide(raw, inbox, arrivals)
+}
+
+// A server that gets `bytes` after the preface: the GOAWAY code it sends.
+fn server_goaway(port: Int, bytes: Bytes) -> Int! {
+  let s = server_side(port, h2.Options(server: true), true)?
+  s.raw.write_bytes(bytes)
+  let h = hear(s.raw, 2000)
+  s.raw.close()
+  h.goaway()
+}
+
+fn test_a_connection_that_isnt_http2() -> ! {
+  let s = server_side(47601, h2.Options(server: true), false)?
+  s.raw.write_bytes("GET / HTTP/1.1\r\nHost: localhost\r\n\r\n".to_bytes())
+  assert_eq(hear(s.raw, 2000).goaway(), h2.PROTOCOL_ERROR)
+}
+
+fn test_frames_of_the_wrong_size() -> ! {
+  // Over the 16384 bytes this side allows.
+  assert_eq(server_goaway(47602, b([0, 64, 1, h2.DATA, 0, 0, 0, 0, 1]))?, h2.FRAME_SIZE_ERROR)
+  assert_eq(server_goaway(47602, frame(h2.RST_STREAM, 0, 1, b([0, 0])))?, h2.FRAME_SIZE_ERROR)
+  assert_eq(server_goaway(47602, frame(h2.PING, 0, 0, b([1, 2, 3])))?, h2.FRAME_SIZE_ERROR)
+  assert_eq(server_goaway(47602, frame(h2.SETTINGS, 0, 0, b([0, 1, 0])))?, h2.FRAME_SIZE_ERROR)
+  assert_eq(server_goaway(47602, frame(h2.SETTINGS, h2.ACK, 0, h2.setting(1, 0)))?, h2.FRAME_SIZE_ERROR)
+  assert_eq(server_goaway(47602, frame(h2.WINDOW_UPDATE, 0, 0, b([0, 0])))?, h2.FRAME_SIZE_ERROR)
+  assert_eq(server_goaway(47602, frame(h2.GOAWAY, 0, 0, b([0, 0, 0])))?, h2.PROTOCOL_ERROR)
+}
+
+fn test_frames_on_the_wrong_stream() -> ! {
+  assert_eq(server_goaway(47603, frame(h2.DATA, 0, 0, b([1])))?, h2.PROTOCOL_ERROR)
+  assert_eq(server_goaway(47603, frame(h2.HEADERS, h2.END_HEADERS, 0, request_block()))?, h2.PROTOCOL_ERROR)
+  assert_eq(server_goaway(47603, frame(h2.RST_STREAM, 0, 0, h2.be32(h2.CANCEL)))?, h2.PROTOCOL_ERROR)
+  assert_eq(server_goaway(47603, frame(h2.SETTINGS, 0, 1, "".to_bytes()))?, h2.PROTOCOL_ERROR)
+  assert_eq(server_goaway(47603, frame(h2.PING, 0, 1, b([0, 0, 0, 0, 0, 0, 0, 0])))?, h2.PROTOCOL_ERROR)
+  assert_eq(server_goaway(47603, frame(h2.GOAWAY, 0, 1, h2.be32(0) + h2.be32(0)))?, h2.PROTOCOL_ERROR)
+  // DATA on a stream the client never opened.
+  assert_eq(server_goaway(47603, frame(h2.DATA, 0, 7, b([1])))?, h2.PROTOCOL_ERROR)
+  // A stream number that goes backwards.
+  let two = frame(h2.HEADERS, h2.END_HEADERS, 5, request_block()) + frame(h2.HEADERS, h2.END_HEADERS, 3, request_block())
+  assert_eq(server_goaway(47603, two)?, h2.PROTOCOL_ERROR)
+  // A push, which nobody may send a server (and this side turned off).
+  assert_eq(server_goaway(47603, frame(h2.PUSH_PROMISE, h2.END_HEADERS, 1, h2.be32(2)))?, h2.PROTOCOL_ERROR)
+}
+
+fn test_settings_out_of_range() -> ! {
+  assert_eq(server_goaway(47604, frame(h2.SETTINGS, 0, 0, h2.setting(2, 2)))?, h2.PROTOCOL_ERROR)
+  assert_eq(server_goaway(47604, frame(h2.SETTINGS, 0, 0, h2.setting(4, h2.MAX_WINDOW + 1)))?, h2.FLOW_CONTROL_ERROR)
+  assert_eq(server_goaway(47604, frame(h2.SETTINGS, 0, 0, h2.setting(5, 100)))?, h2.PROTOCOL_ERROR)
+  assert_eq(server_goaway(47604, frame(h2.SETTINGS, 0, 0, h2.setting(5, 16777216)))?, h2.PROTOCOL_ERROR)
+  // In range: no error, and the SETTINGS acknowledged.
+  let s = server_side(47604, h2.Options(server: true), true)?
+  s.raw.write_bytes(frame(h2.SETTINGS, 0, 0, h2.setting(5, 32768) + h2.setting(99, 7)))
+  let h = hear(s.raw, 500)
+  assert_eq(h.goaway(), -1)
+  assert(h.count(h2.SETTINGS) >= 2, "its SETTINGS and the acknowledgement")
+  s.raw.close()
+}
+
+fn test_header_blocks_that_break_the_rules() -> ! {
+  // Padded, without its padding length; padding longer than the frame.
+  assert_eq(server_goaway(47605, frame(h2.HEADERS, h2.END_HEADERS | h2.PADDED, 1, "".to_bytes()))?, h2.PROTOCOL_ERROR)
+  assert_eq(server_goaway(47605, frame(h2.HEADERS, h2.END_HEADERS | h2.PADDED, 1, b([200, 1, 2])))?, h2.PROTOCOL_ERROR)
+  // Interrupted by another frame, and CONTINUATION out of nowhere.
+  let cut = frame(h2.HEADERS, 0, 1, request_block()) + frame(h2.PING, 0, 0, b([0, 0, 0, 0, 0, 0, 0, 0]))
+  assert_eq(server_goaway(47605, cut)?, h2.PROTOCOL_ERROR)
+  assert_eq(server_goaway(47605, frame(h2.CONTINUATION, h2.END_HEADERS, 1, request_block()))?, h2.PROTOCOL_ERROR)
+  // HPACK it can't read.
+  assert_eq(server_goaway(47605, frame(h2.HEADERS, h2.END_HEADERS, 1, b([255])))?, h2.COMPRESSION_ERROR)
+  // A header block over 1 MB, in pieces.
+  var big = frame(h2.HEADERS, 0, 1, request_block())
+  let piece = b(List.filled(16000, 120))
+  for _ in 0..70 {
+    big = big + frame(h2.CONTINUATION, 0, 1, piece)
+  }
+  assert_eq(server_goaway(47605, big)?, h2.ENHANCE_YOUR_CALM)
+}
+
+fn test_headers_in_pieces_padded_and_with_priority() -> ! {
+  let s = server_side(47606, h2.Options(server: true), true)?
+  let block = request_block()
+  let half = block.len() / 2
+  // HEADERS, then CONTINUATION: one request.
+  s.raw.write_bytes(frame(h2.HEADERS, 0, 1, block.slice(0, half)) + frame(h2.CONTINUATION, h2.END_HEADERS, 1, block.slice(half, block.len())))
+  // Padded, with a priority: another.
+  let padded = b([3]) + h2.be32(0) + b([16]) + block + b([0, 0, 0])
+  s.raw.write_bytes(frame(h2.HEADERS, h2.END_HEADERS | h2.PADDED | h2.PRIORITY_FLAG | h2.END_STREAM, 3, padded))
+  let first = s.arrivals.receive_within(2000) ?? panic("no first request")
+  assert_eq(first.stream, 1)
+  assert_eq(first.fields[3], "/shop.Orders/Get")
+  let second = s.arrivals.receive_within(2000) ?? panic("no second request")
+  assert_eq(second.stream, 3)
+  assert_eq(second.end, true)
+  s.raw.close()
+}
+
+// ---------------------------------------------------------------- a client's side
+
+// A client-side manager on one end, the raw server on the other, after
+// the client's preface and the server's SETTINGS (`settings`).
+type ClientSide {
+  raw: net.Conn
+  inbox: Channel[h2.Event]
+}
+
+fn client_side(port: Int, options: h2.Options, settings: Bytes) -> ClientSide! {
+  let l = match net.listen(port) {
+    some(x) -> x
+    none -> return Unavailable("can't listen on {port}")
+  }
+  let conn = net.connect("127.0.0.1", port)?
+  let raw = match l.accept() {
+    some(x) -> x
+    none -> return Unavailable("no connection")
+  }
+  l.close_listener()
+  let inbox = h2.start(h2.Link(plain: conn), options, none)
+  // The preface, its SETTINGS and WINDOW_UPDATE.
+  hear(raw, 200)
+  raw.write_bytes(frame(h2.SETTINGS, 0, 0, settings))
+  // Its acknowledgement: the settings apply from here.
+  hear(raw, 200)
+  ClientSide(raw, inbox)
+}
+
+// Opens a stream: its number, and its channel.
+type Opened {
+  id: Int
+  notes: Channel[h2.Note]
+}
+
+fn open(c: ClientSide, fields: List[String], end: Bool) -> Opened! {
+  let notes: Channel[h2.Note] = channel(100)
+  c.inbox.send(h2.Open(fields, end, notes))
+  match notes.receive_within(2000) {
+    some(n) -> {
+      match n {
+        Opened(id, _) -> return Opened(id, notes)
+        Gone(why, _) -> return Unavailable(why)
+        _ -> return Failed("not opened")
+      }
+    }
+    none -> Failed("no answer")
+  }
+}
+
+let ASK = [":method", "POST", ":path", "/shop.Orders/Get", ":scheme", "http", ":authority", "localhost"]
+
+// What a stream's owner heard next, as text: "headers :status=200",
+// "data abc end", "reset 8", "gone", "written", or "nothing".
+fn next_note(o: Opened) -> String {
+  match o.notes.receive_within(2000) {
+    some(n) -> {
+      match n {
+        Headers(fields, end) -> "headers {fields.join("=")}{if end { " end" } else { "" }}"
+        Data(bytes, end) -> "data {bytes.to_string() ?? "?"}{if end { " end" } else { "" }}"
+        Reset(code) -> "reset {code}"
+        Gone(_, unprocessed) -> "gone{if unprocessed { " unprocessed" } else { "" }}"
+        Written -> "written"
+        Opened(id, _) -> "opened {id}"
+        User(_, _) -> "user"
+      }
+    }
+    none -> "nothing"
+  }
+}
+
+fn answer_block() -> Bytes {
+  hpack.hp_named(8, "200")
+}
+
+fn test_answers_in_pieces_and_padded() -> ! {
+  let c = client_side(47611, h2.Options(), "".to_bytes())?
+  let o = open(c, ASK, false)?
+  // Headers in two pieces, then padded data that ends the stream.
+  let block = answer_block() + hpack.hp_new("x-city", "Laval")
+  c.raw.write_bytes(frame(h2.HEADERS, 0, o.id, block.slice(0, 2)) + frame(h2.CONTINUATION, h2.END_HEADERS, o.id, block.slice(2, block.len())))
+  assert_eq(next_note(o), "headers :status=200=x-city=Laval")
+  c.raw.write_bytes(frame(h2.DATA, h2.PADDED | h2.END_STREAM, o.id, b([2]) + "abc".to_bytes() + b([0, 0])))
+  assert_eq(next_note(o), "data abc end")
+  // A PRIORITY frame is read and ignored.
+  c.raw.write_bytes(frame(h2.PRIORITY, 0, o.id, h2.be32(0) + b([16])))
+  // This side ends too: the stream is done; more data on it is refused.
+  c.inbox.send(h2.Send(o.id, "".to_bytes(), true))
+  assert_eq(next_note(o), "written")
+  c.raw.write_bytes(frame(h2.DATA, 0, o.id, "late".to_bytes()))
+  assert_eq(hear(c.raw, 500).reset(o.id), h2.STREAM_CLOSED)
+  c.raw.close()
+}
+
+fn test_data_that_breaks_the_rules() -> ! {
+  // Padding as long as the frame: the connection ends.
+  let c = client_side(47612, h2.Options(), "".to_bytes())?
+  let o = open(c, ASK, false)?
+  c.raw.write_bytes(frame(h2.DATA, h2.PADDED, o.id, b([4, 1, 2, 3])))
+  assert_eq(hear(c.raw, 1000).goaway(), h2.PROTOCOL_ERROR)
+
+  // Data after the server ended the stream: that stream is reset.
+  let c2 = client_side(47612, h2.Options(), "".to_bytes())?
+  let o2 = open(c2, ASK, false)?
+  c2.raw.write_bytes(frame(h2.HEADERS, h2.END_HEADERS | h2.END_STREAM, o2.id, answer_block()))
+  assert_eq(next_note(o2), "headers :status=200 end")
+  c2.raw.write_bytes(frame(h2.DATA, 0, o2.id, "more".to_bytes()))
+  assert_eq(hear(c2.raw, 500).reset(o2.id), h2.STREAM_CLOSED)
+  assert_eq(next_note(o2), "reset {h2.STREAM_CLOSED}")
+  c2.raw.close()
+
+  // More than the stream's window (1 MB): that stream is reset.
+  let c3 = client_side(47612, h2.Options(), "".to_bytes())?
+  let o3 = open(c3, ASK, false)?
+  c3.raw.write_bytes(frame(h2.HEADERS, h2.END_HEADERS, o3.id, answer_block()))
+  let chunk = b(List.filled(16384, 97))
+  var all = "".to_bytes()
+  for _ in 0..65 {
+    all = all + frame(h2.DATA, 0, o3.id, chunk)
+  }
+  c3.raw.write_bytes(all)
+  assert_eq(hear(c3.raw, 1000).reset(o3.id), h2.FLOW_CONTROL_ERROR)
+  c3.raw.close()
+}
+
+fn test_a_server_may_not_push_or_open_streams() -> ! {
+  let c = client_side(47613, h2.Options(), "".to_bytes())?
+  let o = open(c, ASK, false)?
+  // Its answer to a stream that already ended is dropped, quietly.
+  c.inbox.send(h2.Cancel(o.id, h2.CANCEL))
+  assert_eq(hear(c.raw, 300).reset(o.id), h2.CANCEL)
+  c.raw.write_bytes(frame(h2.HEADERS, h2.END_HEADERS, o.id, answer_block()))
+  assert_eq(hear(c.raw, 300).goaway(), -1)
+  // A stream the server opens: nothing to give it to, so it's ended.
+  c.raw.write_bytes(frame(h2.HEADERS, h2.END_HEADERS, 2, answer_block()))
+  assert_eq(hear(c.raw, 300).goaway(), -1)
+  // A push: refused, the connection ends.
+  c.raw.write_bytes(frame(h2.PUSH_PROMISE, h2.END_HEADERS, o.id, h2.be32(2) + answer_block()))
+  assert_eq(hear(c.raw, 1000).goaway(), h2.PROTOCOL_ERROR)
+}
+
+fn test_a_server_without_a_place_for_new_streams() -> ! {
+  let l = match net.listen(47614) {
+    some(x) -> x
+    none -> return Unavailable("port")
+  }
+  let raw = net.connect("127.0.0.1", 47614)?
+  let conn = l.accept() ?? panic("no connection")
+  l.close_listener()
+  h2.start(h2.Link(plain: conn), h2.Options(server: true, max_streams: 1), none)
+  raw.write_bytes(h2.PREFACE.to_bytes() + frame(h2.SETTINGS, 0, 0, "".to_bytes()) + frame(h2.HEADERS, h2.END_HEADERS, 1, request_block()))
+  assert_eq(hear(raw, 500).reset(1), h2.REFUSED_STREAM)
+  raw.close()
+}
+
+// ---------------------------------------------------------------- flow control
+
+fn test_windows_that_break_the_rules() -> ! {
+  assert_eq(server_goaway(47615, frame(h2.WINDOW_UPDATE, 0, 0, h2.be32(0)))?, h2.PROTOCOL_ERROR)
+  assert_eq(server_goaway(47615, frame(h2.WINDOW_UPDATE, 0, 0, h2.be32(h2.MAX_WINDOW)))?, h2.FLOW_CONTROL_ERROR)
+
+  // On a stream: 0, and past 2^31 - 1, reset just that stream.
+  let c = client_side(47615, h2.Options(), "".to_bytes())?
+  let o = open(c, ASK, false)?
+  c.raw.write_bytes(frame(h2.WINDOW_UPDATE, 0, o.id, h2.be32(0)))
+  assert_eq(hear(c.raw, 500).reset(o.id), h2.PROTOCOL_ERROR)
+  let o2 = open(c, ASK, false)?
+  c.raw.write_bytes(frame(h2.WINDOW_UPDATE, 0, o2.id, h2.be32(h2.MAX_WINDOW)))
+  assert_eq(hear(c.raw, 500).reset(o2.id), h2.FLOW_CONTROL_ERROR)
+  // On a stream that's gone: ignored.
+  c.raw.write_bytes(frame(h2.WINDOW_UPDATE, 0, 99, h2.be32(10)))
+  assert_eq(hear(c.raw, 300).goaway(), -1)
+  c.raw.close()
+}
+
+// Data waits for the window; trailers wait for the data; the window opens.
+fn test_data_waits_for_the_window() -> ! {
+  // The server lets a stream send 10 bytes at first.
+  let c = client_side(47616, h2.Options(), h2.setting(4, 10))?
+  let o = open(c, ASK, false)?
+  c.inbox.send(h2.Send(o.id, "abcdefghijklmnopqrst".to_bytes(), false))
+  // Trailers while data waits: they go after it.
+  c.inbox.send(h2.Head(o.id, ["grpc-status", "0"], true))
+  let first = hear(c.raw, 300)
+  assert_eq(first.count(h2.DATA), 1)
+  // The request's headers only.
+  assert_eq(first.count(h2.HEADERS), 1)
+  c.raw.write_bytes(frame(h2.WINDOW_UPDATE, 0, o.id, h2.be32(100)))
+  let rest = hear(c.raw, 300)
+  assert_eq(rest.count(h2.DATA), 1)
+  assert_eq(rest.count(h2.HEADERS), 1)
+  assert_eq(next_note(o), "written")
+  // Once this side ended, more data is said written at once, and more
+  // headers are dropped.
+  c.inbox.send(h2.Send(o.id, "x".to_bytes(), false))
+  assert_eq(next_note(o), "written")
+  c.inbox.send(h2.Head(o.id, ["more", "1"], true))
+  assert_eq(hear(c.raw, 300).count(h2.HEADERS), 0)
+  c.raw.close()
+}
+
+// Read data gives the window back, in WINDOW_UPDATE frames.
+fn test_the_window_is_given_back_once_read() -> ! {
+  let c = client_side(47617, h2.Options(), "".to_bytes())?
+  let o = open(c, ASK, false)?
+  c.raw.write_bytes(frame(h2.HEADERS, h2.END_HEADERS, o.id, answer_block()))
+  next_note(o)
+  // The owner read 300 KB on this stream: over a quarter of its 1 MB.
+  c.inbox.send(h2.Took(o.id, 300000))
+  let h = hear(c.raw, 300)
+  var stream_update = false
+  for f in h.frames {
+    if f.kind == h2.WINDOW_UPDATE and f.stream == o.id {
+      stream_update = f.payload.uint32_be(0) == 300000
+    }
+  }
+  assert(stream_update, "a WINDOW_UPDATE for the stream")
+  // 4 MB in all: the connection's window too.
+  c.inbox.send(h2.Took(o.id, 4000000))
+  let h2s = hear(c.raw, 300)
+  var conn_update = false
+  for f in h2s.frames {
+    if f.kind == h2.WINDOW_UPDATE and f.stream == 0 {
+      conn_update = true
+    }
+  }
+  assert(conn_update, "a WINDOW_UPDATE for the connection")
+  c.raw.close()
+}
+
+// The connection's window is 16 MB, over every stream.
+fn test_more_data_than_the_connection_allows() -> ! {
+  let c = client_side(47618, h2.Options(), "".to_bytes())?
+  let chunk = b(List.filled(16384, 97))
+  var all = "".to_bytes()
+  for _ in 0..17 {
+    let o = open(c, ASK, false)?
+    all = all + frame(h2.HEADERS, h2.END_HEADERS, o.id, answer_block())
+    // 1 MB on each: what a stream may have.
+    for _ in 0..64 {
+      all = all + frame(h2.DATA, 0, o.id, chunk)
+    }
+  }
+  c.raw.write_bytes(all)
+  assert_eq(hear(c.raw, 3000).goaway(), h2.FLOW_CONTROL_ERROR)
+}
+
+// Headers bigger than a frame go in CONTINUATION frames.
+fn test_big_headers_go_in_pieces() -> ! {
+  let c = client_side(47619, h2.Options(), "".to_bytes())?
+  var ask = ASK
+  ask.push("x-note")
+  ask.push(b(List.filled(24000, 120)).to_string() ?? "")
+  open(c, ask, true)?
+  let h = hear(c.raw, 500)
+  assert_eq(h.count(h2.HEADERS), 1)
+  assert(h.count(h2.CONTINUATION) >= 1, "in pieces")
+  c.raw.close()
+}
+
+// ---------------------------------------------------------------- pings and closing
+
+fn test_pings_are_answered_and_a_silent_peer_is_lost() -> ! {
+  // Setting up takes about 400 ms, so the first ping comes after it.
+  let c = client_side(47620, h2.Options(ping_every_ms: 300, ping_timeout_ms: 400), "".to_bytes())?
+  // The peer's ping is answered with the same 8 bytes.
+  c.raw.write_bytes(frame(h2.PING, 0, 0, "montreal".to_bytes()))
+  let heard = hear(c.raw, 150)
+  var answered = false
+  var pinged = false
+  for f in heard.frames {
+    if f.kind == h2.PING and f.flags == h2.ACK {
+      answered = (f.payload.to_string() ?? "") == "montreal"
+    }
+    if f.kind == h2.PING and f.flags == 0 {
+      pinged = true
+    }
+  }
+  assert(answered, "the ping was answered")
+  // Its own pings: answered, it goes on; not answered, the connection is lost.
+  let h = hear(c.raw, 1500)
+  assert(pinged or h.count(h2.PING) > 0, "it pinged")
+  assert(h.closed, "lost after no answer")
+}
+
+fn test_a_server_closes_gracefully_or_not() -> ! {
+  // GOAWAY, then the calls under way get grace_ms to end.
+  let s = server_side(47621, h2.Options(server: true, grace_ms: 300), true)?
+  s.raw.write_bytes(frame(h2.HEADERS, h2.END_HEADERS, 1, request_block()))
+  s.arrivals.receive_within(1000) ?? panic("no request")
+  s.inbox.send(h2.Shut(false))
+  let first = hear(s.raw, 100)
+  assert_eq(first.goaway(), h2.NO_ERROR)
+  // A new stream after GOAWAY: refused.
+  s.raw.write_bytes(frame(h2.HEADERS, h2.END_HEADERS, 3, request_block()))
+  assert_eq(hear(s.raw, 100).reset(3), h2.REFUSED_STREAM)
+  // The call never ends: after the grace period, the connection does.
+  assert(hear(s.raw, 1000).closed, "closed after grace_ms")
+
+  // At once.
+  let s2 = server_side(47621, h2.Options(server: true), true)?
+  s2.inbox.send(h2.Shut(true))
+  let h = hear(s2.raw, 1000)
+  assert_eq(h.goaway(), h2.NO_ERROR)
+  assert(h.closed, "closed at once")
+}
+
+fn test_idle_and_old_connections_are_closed() -> ! {
+  let s = server_side(47622, h2.Options(server: true, max_idle_ms: 100), true)?
+  assert_eq(hear(s.raw, 500).goaway(), h2.NO_ERROR)
+  let s2 = server_side(47622, h2.Options(server: true, max_age_ms: 100), true)?
+  assert_eq(hear(s2.raw, 500).goaway(), h2.NO_ERROR)
+}
+
+// At most one stream at a time: a second waits, and starts when the
+// first ends.
+fn test_streams_wait_for_the_servers_limit() -> ! {
+  let c = client_side(47623, h2.Options(), h2.setting(3, 1))?
+  let first = open(c, ASK, false)?
+  let waiting: Channel[h2.Note] = channel(10)
+  c.inbox.send(h2.Open(ASK, false, waiting))
+  c.raw.write_bytes(frame(h2.HEADERS, h2.END_HEADERS | h2.END_STREAM, first.id, answer_block()))
+  c.inbox.send(h2.Send(first.id, "".to_bytes(), true))
+  match waiting.receive_within(1000) ?? panic("the second stream never started") {
+    Opened(id, _) -> assert_eq(id, 3)
+    _ -> panic("not opened")
+  }
+  c.raw.close()
+}
+
+// The server's GOAWAY: streams it didn't start, and ones waiting for a
+// free stream, can go elsewhere; new ones are refused.
+fn test_the_servers_goaway() -> ! {
+  let c = client_side(47625, h2.Options(), h2.setting(3, 2))?
+  let first = open(c, ASK, false)?
+  let second = open(c, ASK, false)?
+  let third: Channel[h2.Note] = channel(10)
+  c.inbox.send(h2.Open(ASK, false, third))
+  hear(c.raw, 100)
+  // GOAWAY, last stream 1: the second and the waiting third never started.
+  c.raw.write_bytes(frame(h2.GOAWAY, 0, 0, h2.be32(first.id) + h2.be32(h2.NO_ERROR)))
+  assert_eq(next_note(second), "gone unprocessed")
+  match third.receive_within(1000) ?? panic("nothing") {
+    Gone(why, unprocessed) -> {
+      assert_eq(unprocessed, true)
+      assert(why.contains("didn't start this call"), why)
+    }
+    _ -> panic("not gone")
+  }
+  // The first goes on; a new stream is refused here.
+  match open(c, ASK, false) {
+    ok(_) -> panic("opened after GOAWAY")
+    err(e) -> assert(e.message.contains("closing"), e.message)
+  }
+  c.raw.write_bytes(frame(h2.HEADERS, h2.END_HEADERS | h2.END_STREAM, first.id, answer_block()))
+  assert_eq(next_note(first), "headers :status=200 end")
+  c.raw.close()
+
+  // A GOAWAY with an error: the streams it didn't start hear why.
+  let c2 = client_side(47625, h2.Options(), "".to_bytes())?
+  let o = open(c2, ASK, false)?
+  c2.raw.write_bytes(frame(h2.GOAWAY, 0, 0, h2.be32(0) + h2.be32(h2.INTERNAL_ERROR)))
+  assert_eq(next_note(o), "gone unprocessed")
+  c2.raw.close()
+}
+
+// A connection told to open at most two streams.
+fn test_a_limit_on_streams_per_connection() -> ! {
+  let report: Channel[h2.Event] = channel(10)
+  let c = client_side(47624, h2.Options(stream_limit: 2, report: report, generation: 7, grace_ms: 200), "".to_bytes())?
+  let a = open(c, ASK, false)?
+  let b2 = open(c, ASK, false)?
+  assert_eq(b2.id, 3)
+  // The second was the last: it says so.
+  match report.receive_within(1000) {
+    some(e) -> {
+      match e {
+        Ended(g) -> assert_eq(g, 7)
+        _ -> panic("not Ended")
+      }
+    }
+    none -> panic("not told")
+  }
+  // A third, sent before Ended was heard: refused, never started.
+  match open(c, ASK, false) {
+    ok(_) -> panic("a third stream")
+    err(e) -> assert(e.message.contains("closing"), e.message)
+  }
+  // The two finish; the connection then closes.
+  for o in [a, b2] {
+    c.raw.write_bytes(frame(h2.HEADERS, h2.END_HEADERS | h2.END_STREAM, o.id, answer_block()))
+    c.inbox.send(h2.Send(o.id, "".to_bytes(), true))
+  }
+  assert(hear(c.raw, 1000).closed, "closed once its streams ended")
+  // Until it's forgotten, late streams are refused, never left waiting.
+  let late: Channel[h2.Note] = channel(10)
+  c.inbox.send(h2.Open(ASK, false, late))
+  match late.receive_within(1000) ?? panic("left waiting") {
+    Gone(_, unprocessed) -> assert_eq(unprocessed, true)
+    _ -> panic("not refused")
+  }
+  c.inbox.send(h2.Forgotten)
+}
+
+// A connection that closes before HTTP/2 starts.
+fn test_a_connection_lost_at_once() -> ! {
+  let report: Channel[h2.Event] = channel(10)
+  let inbox = h2.start(h2.Link(), h2.Options(report: report, generation: 3), none)
+  match report.receive_within(1000) {
+    some(e) -> {
+      match e {
+        Ended(g) -> assert_eq(g, 3)
+        _ -> panic("not Ended")
+      }
+    }
+    none -> panic("not told")
+  }
+  inbox.send(h2.Forgotten)
+  // A link with no connection reads nothing and writes nothing.
+  let none_link = h2.Link()
+  assert_eq(none_link.write("x".to_bytes()), false)
+  assert_eq((none_link.read_within(10)? ?? "gone".to_bytes()).to_string() ?? "", "gone")
+  assert_eq(none_link.peer(), "")
+  none_link.close()
+}
+
+// ---------------------------------------------------------------- owners and lost connections
+
+fn wait_forever() {
+  let never: Channel[Int] = channel()
+  never.receive()
+}
+
+// A server's stream has a process answering it: a reset stops it, and a
+// stream already gone stops its owner at once.
+fn test_the_process_answering_a_stream_is_stopped() -> ! {
+  let s = server_side(47626, h2.Options(server: true), true)?
+  s.raw.write_bytes(frame(h2.HEADERS, h2.END_HEADERS, 1, request_block()))
+  s.arrivals.receive_within(1000) ?? panic("no request")
+  let answering = spawn wait_forever()
+  s.inbox.send(h2.Owner(1, answering))
+  // A window update of 0 on its stream: reset, and its owner stopped.
+  s.raw.write_bytes(frame(h2.WINDOW_UPDATE, 0, 1, h2.be32(0)))
+  assert_eq(hear(s.raw, 300).reset(1), h2.PROTOCOL_ERROR)
+  assert(process.ended(answering), "the owner was stopped")
+
+  // The client cancels before the owner is known: it's stopped when it is.
+  s.raw.write_bytes(frame(h2.HEADERS, h2.END_HEADERS, 3, request_block()))
+  s.arrivals.receive_within(1000) ?? panic("no request")
+  s.raw.write_bytes(frame(h2.RST_STREAM, 0, 3, h2.be32(h2.CANCEL)))
+  hear(s.raw, 200)
+  let late = spawn wait_forever()
+  s.inbox.send(h2.Owner(3, late))
+  hear(s.raw, 200)
+  assert(process.ended(late), "stopped at once")
+  // Closing twice is closing once.
+  s.inbox.send(h2.Shut(false))
+  s.inbox.send(h2.Shut(false))
+  assert_eq(hear(s.raw, 300).count(h2.GOAWAY), 1)
+  s.raw.close()
+}
+
+// The connection is lost: open streams hear it, and so do ones waiting
+// for a free stream (those never started).
+fn test_a_lost_connection_tells_every_stream() -> ! {
+  let c = client_side(47627, h2.Options(), h2.setting(3, 1))?
+  let open_one = open(c, ASK, false)?
+  let waiting: Channel[h2.Note] = channel(10)
+  c.inbox.send(h2.Open(ASK, false, waiting))
+  hear(c.raw, 100)
+  c.raw.close()
+  assert_eq(next_note(open_one), "gone")
+  match waiting.receive_within(2000) ?? panic("left waiting") {
+    Gone(_, unprocessed) -> assert_eq(unprocessed, true)
+    _ -> panic("not gone")
+  }
+}
