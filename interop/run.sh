@@ -17,8 +17,8 @@ binx build server.bx -o .bin/server >/dev/null
 binx build client.bx -o .bin/client >/dev/null
 
 # Ports for this run.
-bx_port=${BX_PORT:-47590}
-go_port=${GO_PORT:-47591}
+bx_port=${BX_PORT:-27590}
+go_port=${GO_PORT:-27591}
 .bin/server "$bx_port" &
 bx_pid=$!
 .bin/go-server -port "$go_port" &

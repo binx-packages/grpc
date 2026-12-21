@@ -109,8 +109,8 @@ fn big(n: Int) -> Bytes {
 // ------------------------------------------------------------ unary
 
 fn test_a_unary_call_echoes() -> ! {
-  let srv = start(47401)
-  let api = grpc.connect("127.0.0.1:47401")?
+  let srv = start(27401)
+  let api = grpc.connect("127.0.0.1:27401")?
   assert_eq(api.call("/shop.Orders/Echo", "Montreal".to_bytes())?.to_string() ?? "", "Montreal")
   assert_eq(api.call("/shop.Orders/Echo", "".to_bytes())?.len(), 0)
   // Large messages go in many frames, both ways.
@@ -120,8 +120,8 @@ fn test_a_unary_call_echoes() -> ! {
 }
 
 fn test_metadata_goes_both_ways() -> ! {
-  let srv = start(47402)
-  let api = grpc.connect("127.0.0.1:47402")?
+  let srv = start(27402)
+  let api = grpc.connect("127.0.0.1:27402")?
   let r = api.metadata("x-city", "Quebec").call_full("/shop.Orders/Hello", "Ana".to_bytes())?
   assert_eq(r.message.to_string() ?? "", "Bonjour Ana from Quebec")
   assert_eq(r.headers.get("x-served-by") ?? "", "montreal-1")
@@ -136,8 +136,8 @@ fn test_metadata_goes_both_ways() -> ! {
 }
 
 fn test_failures_carry_their_code() -> ! {
-  let srv = start(47403)
-  let api = grpc.connect("127.0.0.1:47403")?
+  let srv = start(27403)
+  let api = grpc.connect("127.0.0.1:27403")?
 
   let e = failed(api.call("/shop.Orders/Refuse", "missing".to_bytes()))
   assert_eq(grpc.code_of(e), grpc.NOT_FOUND)
@@ -179,8 +179,8 @@ fn test_failures_carry_their_code() -> ! {
 }
 
 fn test_a_deadline_stops_the_call_on_both_sides() -> ! {
-  let srv = start(47404)
-  let api = grpc.connect("127.0.0.1:47404")?
+  let srv = start(27404)
+  let api = grpc.connect("127.0.0.1:27404")?
   let t0 = time.now_ms()
   let e = failed(api.timeout(300).call("/shop.Orders/Refuse", "slow".to_bytes()))
   assert_eq(grpc.code_of(e), grpc.DEADLINE_EXCEEDED)
@@ -190,12 +190,12 @@ fn test_a_deadline_stops_the_call_on_both_sides() -> ! {
 }
 
 fn test_sizes_over_the_limits_are_refused() -> ! {
-  let srv = start(47405)
-  let api = grpc.connect("127.0.0.1:47405")?
+  let srv = start(27405)
+  let api = grpc.connect("127.0.0.1:27405")?
   let e = failed(api.call("/shop.Orders/Echo", big(100001)))
   assert_eq(grpc.code_of(e), grpc.RESOURCE_EXHAUSTED)
 
-  let small = grpc.dial("127.0.0.1:47405").max_receive(10).max_send(20).connect()?
+  let small = grpc.dial("127.0.0.1:27405").max_receive(10).max_send(20).connect()?
   let r = failed(small.call("/shop.Orders/Echo", big(15)))
   assert_eq(grpc.code_of(r), grpc.RESOURCE_EXHAUSTED)
   let s = failed(small.call("/shop.Orders/Echo", big(21)))
@@ -207,8 +207,8 @@ fn test_sizes_over_the_limits_are_refused() -> ! {
 }
 
 fn test_gzip_both_ways() -> ! {
-  let srv = grpc.server().unary("/shop.Orders/Echo", echo).compress().start(47406)?
-  let api = grpc.dial("127.0.0.1:47406").compress().connect()?
+  let srv = grpc.server().unary("/shop.Orders/Echo", echo).compress().start(27406)?
+  let api = grpc.dial("127.0.0.1:27406").compress().connect()?
   let r = api.call_full("/shop.Orders/Echo", big(50000))?
   assert_eq(r.message.len(), 50000)
   assert_eq(api.call("/shop.Orders/Echo", "court".to_bytes())?.to_string() ?? "", "court")
@@ -219,8 +219,8 @@ fn test_gzip_both_ways() -> ! {
 // ------------------------------------------------------------ streams
 
 fn test_a_client_stream_sums() -> ! {
-  let srv = start(47407)
-  let api = grpc.connect("127.0.0.1:47407")?
+  let srv = start(27407)
+  let api = grpc.connect("127.0.0.1:27407")?
   let s = api.stream("/shop.Orders/Sum")?
   for n in [3, 4000, 50000] {
     s.send(big(n))?
@@ -237,8 +237,8 @@ fn test_a_client_stream_sums() -> ! {
 }
 
 fn test_a_server_stream_counts() -> ! {
-  let srv = start(47408)
-  let api = grpc.connect("127.0.0.1:47408")?
+  let srv = start(27408)
+  let api = grpc.connect("127.0.0.1:27408")?
   let s = api.stream("/shop.Orders/Count")?
   s.send("5".to_bytes())?
   s.close_send()?
@@ -257,8 +257,8 @@ fn test_a_server_stream_counts() -> ! {
 }
 
 fn test_a_chat_goes_back_and_forth() -> ! {
-  let srv = start(47409)
-  let api = grpc.connect("127.0.0.1:47409")?
+  let srv = start(27409)
+  let api = grpc.connect("127.0.0.1:27409")?
   let s = api.stream("/shop.Orders/Chat")?
   for word in ["bonjour", "merci"] {
     s.send(word.to_bytes())?
@@ -282,8 +282,8 @@ fn test_a_chat_goes_back_and_forth() -> ! {
 }
 
 fn test_a_cancelled_stream_ends_on_both_sides() -> ! {
-  let srv = start(47410)
-  let api = grpc.connect("127.0.0.1:47410")?
+  let srv = start(27410)
+  let api = grpc.connect("127.0.0.1:27410")?
   let s = api.stream("/shop.Orders/Chat")?
   s.send("un".to_bytes())?
   s.receive()?
@@ -299,8 +299,8 @@ fn test_a_cancelled_stream_ends_on_both_sides() -> ! {
 }
 
 fn test_many_calls_at_once_share_a_connection() -> ! {
-  let srv = start(47411)
-  let api = grpc.connect("127.0.0.1:47411")?
+  let srv = start(27411)
+  let api = grpc.connect("127.0.0.1:27411")?
   let out: Channel[String] = channel(200)
   for i in 0..200 {
     spawn call_one(api, i, out)

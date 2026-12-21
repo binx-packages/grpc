@@ -74,8 +74,8 @@ fn test_dial_settings_reach_the_server() -> ! {
     let agent = c.metadata.get("user-agent") ?? ""
     "{agent.starts_with("montreal-app/1.2 grpc-binx/")} {c.metadata.get("x-city") ?? "-"} {c.left_ms() > 0}".to_bytes()
   })
-    .start(47731)?
-  let client = grpc.dial("localhost:47731")
+    .start(27731)?
+  let client = grpc.dial("localhost:27731")
     .user_agent("montreal-app/1.2")
     .metadata("x-city", "Laval")
     .timeout(5000)
@@ -100,8 +100,8 @@ fn test_wrong_settings_fail_before_connecting() -> ! {
 }
 
 fn test_call_settings_that_are_wrong() -> ! {
-  let r = grpc.server().unary("/shop.Orders/Echo", echo).start(47732)?
-  let client = grpc.connect("localhost:47732")?
+  let r = grpc.server().unary("/shop.Orders/Echo", echo).start(27732)?
+  let client = grpc.connect("localhost:27732")?
   let bad = client.metadata_bytes("X-Key-bin", "x".to_bytes())
   assert_eq(said(bad.call("/shop.Orders/Echo", "hi".to_bytes())), "INVALID_ARGUMENT: metadata names are lowercase letters, digits, - _ and .: `X-Key-bin` isn't")
   assert_eq(opened(bad.stream("/shop.Orders/Echo")), "INVALID_ARGUMENT: metadata names are lowercase letters, digits, - _ and .: `X-Key-bin` isn't")
@@ -118,8 +118,8 @@ fn test_compressed_calls_both_ways() -> ! {
     s.send(m)?
   })
     .compress()
-    .start(47733)?
-  let client = grpc.connect("localhost:47733")?
+    .start(27733)?
+  let client = grpc.connect("localhost:27733")?
   assert_eq(said(client.compress().call("/shop.Orders/Echo", "Québec".to_bytes())), "Québec")
   let s = client.compress().stream("/shop.Orders/Twice")?
   s.send("Laval".to_bytes())?
@@ -132,11 +132,11 @@ fn test_compressed_calls_both_ways() -> ! {
 fn test_pick_first_uses_one_server() -> ! {
   let a = grpc.server().unary("/shop.Orders/Who", fn(_c: grpc.Context, _r: Bytes) -> Bytes! {
     "a".to_bytes()
-  }).start(47734)?
+  }).start(27734)?
   let b = grpc.server().unary("/shop.Orders/Who", fn(_c: grpc.Context, _r: Bytes) -> Bytes! {
     "b".to_bytes()
-  }).start(47735)?
-  let client = grpc.dial_all(["localhost:47734", "localhost:47735"]).pick_first().connect()?
+  }).start(27735)?
+  let client = grpc.dial_all(["localhost:27734", "localhost:27735"]).pick_first().connect()?
   var got: List[String] = []
   for _ in 0..4 {
     got.push(said(client.call("/shop.Orders/Who", "".to_bytes())))
@@ -148,9 +148,9 @@ fn test_pick_first_uses_one_server() -> ! {
 }
 
 fn test_waiting_for_a_server_until_the_deadline() -> ! {
-  let r = grpc.server().unary("/shop.Orders/Echo", echo).start(47736)?
-  let waiting = grpc.dial("localhost:47736").wait_for_ready().timeout(400).connect()?
-  let quick = grpc.connect("localhost:47736")?
+  let r = grpc.server().unary("/shop.Orders/Echo", echo).start(27736)?
+  let waiting = grpc.dial("localhost:27736").wait_for_ready().timeout(400).connect()?
+  let quick = grpc.connect("localhost:27736")?
   r.stop()
   // Waits for the server, then gives up at the deadline.
   assert_eq(said(waiting.call("/shop.Orders/Echo", "hi".to_bytes())), "DEADLINE_EXCEEDED: the deadline of 400 ms passed")
@@ -177,21 +177,21 @@ fn http1_only(l: tls.Listener) {
 }
 
 fn test_a_tls_server_without_http2() -> ! {
-  let l = tls.listen_using(47737, "testdata/tls/server.pem", "testdata/tls/server.key", "", ["http/1.1"])?
+  let l = tls.listen_using(27737, "testdata/tls/server.pem", "testdata/tls/server.key", "", ["http/1.1"])?
   spawn http1_only(l)
-  let got = connected(grpc.dial("localhost:47737").secure().ca_file("testdata/tls/ca.pem").connect())
+  let got = connected(grpc.dial("localhost:27737").secure().ca_file("testdata/tls/ca.pem").connect())
   // No protocol in common: the handshake ends (RFC 7301).
-  assert_eq(got.starts_with("UNAVAILABLE: can't connect to localhost:47737 with TLS: "), true)
+  assert_eq(got.starts_with("UNAVAILABLE: can't connect to localhost:27737 with TLS: "), true)
 }
 
 fn test_a_broken_handshake_doesnt_stop_the_server() -> ! {
-  let r = grpc.server().unary("/shop.Orders/Echo", echo).start_tls(47738, "testdata/tls/server.pem", "testdata/tls/server.key")?
+  let r = grpc.server().unary("/shop.Orders/Echo", echo).start_tls(27738, "testdata/tls/server.pem", "testdata/tls/server.key")?
   // Plain text to a TLS server: its handshake fails, the server goes on.
-  let c = net.connect("localhost", 47738) ?? panic("can't connect")
+  let c = net.connect("localhost", 27738) ?? panic("can't connect")
   c.write("hello\r\n\r\n")
   c.close()
   time.sleep(100)
-  let client = grpc.dial("localhost:47738").secure().ca_file("testdata/tls/ca.pem").connect()?
+  let client = grpc.dial("localhost:27738").secure().ca_file("testdata/tls/ca.pem").connect()?
   assert_eq(said(client.call("/shop.Orders/Echo", "ok".to_bytes())), "ok")
   client.close()
   r.stop()
@@ -213,8 +213,8 @@ fn test_unary_handlers_set_headers_and_trailers() -> ! {
     c.set_header("X-Bad", "x")?
     "never".to_bytes()
   })
-    .start(47739)?
-  let client = grpc.connect("localhost:47739")?
+    .start(27739)?
+  let client = grpc.connect("localhost:27739")?
   let reply = client.call_full("/shop.Orders/Get", "12".to_bytes())?
   assert_eq(reply.headers.pairs.join(","), "x-own,1,x-region,quebec")
   assert_eq(reply.trailers.pairs.join(","), "x-own-end,2,x-cost,3")
@@ -255,10 +255,10 @@ fn test_limits_on_what_is_sent() -> ! {
     }
   })
     .max_send(3)
-    .start(47740)?
-  let client = grpc.dial("localhost:47740").max_send(3).connect()?
+    .start(27740)?
+  let client = grpc.dial("localhost:27740").max_send(3).connect()?
   assert_eq(said(client.call("/shop.Orders/Echo", "abc".to_bytes())), "abc")
-  let open = grpc.connect("localhost:47740")?
+  let open = grpc.connect("localhost:27740")?
   assert_eq(said(open.call("/shop.Orders/Echo", "abcdef".to_bytes())), "RESOURCE_EXHAUSTED: an answer of 6 bytes, over the 3 this server sends")
   assert_eq(all(client.stream("/shop.Orders/Big")?), "RESOURCE_EXHAUSTED: a message of 8 bytes, over the 3 allowed")
   let s = client.stream("/shop.Orders/Read")?
@@ -291,8 +291,8 @@ fn test_streams_used_the_wrong_way() -> ! {
     .stream("/shop.Orders/Fail", fn(_s: grpc.ServerStream) -> ! {
     Conflict("already paid")
   })
-    .start(47741)?
-  let client = grpc.connect("localhost:47741")?
+    .start(27741)?
+  let client = grpc.connect("localhost:27741")?
 
   let late = client.stream("/shop.Orders/Late")?
   late.close_send()?
@@ -335,8 +335,8 @@ fn test_a_stream_past_its_deadline() -> ! {
     time.sleep(2000)
     s.send("late".to_bytes())?
   })
-    .start(47742)?
-  let client = grpc.connect("localhost:47742")?
+    .start(27742)?
+  let client = grpc.connect("localhost:27742")?
   let s = client.timeout(150).stream("/shop.Orders/Slow")?
   assert_eq(all(s), "DEADLINE_EXCEEDED: the deadline of 150 ms passed")
   client.close()
@@ -349,8 +349,8 @@ fn test_a_stream_whose_connection_is_lost() -> ! {
     s.send("hello".to_bytes())?
     time.sleep(10000)
   })
-    .start(47743)?
-  let client = grpc.connect("localhost:47743")?
+    .start(27743)?
+  let client = grpc.connect("localhost:27743")?
   let s = client.stream("/shop.Orders/Forever")?
   assert_eq((s.receive()? ?? "".to_bytes()).to_string() ?? "", "hello")
   r.stop_now()
@@ -365,8 +365,8 @@ fn test_data_after_a_cancel_is_dropped() -> ! {
       s.send("message {i}".to_bytes())?
     }
   })
-    .start(47744)?
-  let client = grpc.connect("localhost:47744")?
+    .start(27744)?
+  let client = grpc.connect("localhost:27744")?
   let s = client.stream("/shop.Orders/Flood")?
   s.receive()?
   s.cancel()
@@ -382,8 +382,8 @@ fn test_data_after_a_cancel_is_dropped() -> ! {
 // ---------------------------------------------------------------- health watchers that leave
 
 fn test_health_watchers_that_leave() -> ! {
-  let r = grpc.server().health().start(47745)?
-  let client = grpc.connect("localhost:47745")?
+  let r = grpc.server().health().start(27745)?
+  let client = grpc.connect("localhost:27745")?
   let request = grpc.pb_string(1, "")
   let gone = client.stream("/grpc.health.v1.Health/Watch")?
   gone.send(request)?
@@ -405,12 +405,12 @@ fn test_health_watchers_that_leave() -> ! {
 
 // A connection that arrives while the server stops is closed.
 fn test_a_connection_while_stopping() -> ! {
-  let r = grpc.server().unary("/shop.Orders/Echo", echo).start(47746)?
+  let r = grpc.server().unary("/shop.Orders/Echo", echo).start(27746)?
   // A client still connected, so the server waits for it while stopping.
-  let client = grpc.connect("localhost:47746")?
+  let client = grpc.connect("localhost:27746")?
   assert_eq(said(client.call("/shop.Orders/Echo", "hi".to_bytes())), "hi")
-  let other = net.listen(47747) ?? panic("can't listen")
-  let c = net.connect("localhost", 47747) ?? panic("can't connect")
+  let other = net.listen(27747) ?? panic("can't listen")
+  let c = net.connect("localhost", 27747) ?? panic("can't connect")
   r.inbox.send(h2.Shut(false))
   r.inbox.send(h2.Accepted(h2.Link(plain: c)))
   client.close()
@@ -432,12 +432,12 @@ fn serving(port: Int, secure: Bool, done: Channel[String]) {
 
 fn test_serve_stops_on_term() -> ! {
   let done: Channel[String] = channel(2)
-  spawn serving(47748, false, done)
-  spawn serving(47749, true, done)
+  spawn serving(27748, false, done)
+  spawn serving(27749, true, done)
   // Up: a call works on each.
   var up = false
   for _ in 0..100 {
-    match grpc.connect("localhost:47748") {
+    match grpc.connect("localhost:27748") {
       ok(c) -> {
         up = said(c.call("/shop.Orders/Echo", "up".to_bytes())) == "up"
         c.close()
@@ -450,13 +450,13 @@ fn test_serve_stops_on_term() -> ! {
     time.sleep(20)
   }
   assert_eq(up, true)
-  let secure = grpc.dial("localhost:47749").secure().ca_file("testdata/tls/ca.pem").connect()?
+  let secure = grpc.dial("localhost:27749").secure().ca_file("testdata/tls/ca.pem").connect()?
   assert_eq(said(secure.call("/shop.Orders/Echo", "up".to_bytes())), "up")
   secure.close()
   // TERM, as from `kill`, Docker or a system shutdown: both stop.
   command.new("kill").args(["-TERM", "{os.pid()}"]).run()?
   let got = "{done.receive_within(15000) ?? "nothing"} {done.receive_within(15000) ?? "nothing"}"
-  assert_eq(got == "stopped 47748 stopped 47749" or got == "stopped 47749 stopped 47748", true)
+  assert_eq(got == "stopped 27748 stopped 27749" or got == "stopped 27749 stopped 27748", true)
 }
 
 // ---------------------------------------------------------------- the rest
@@ -468,8 +468,8 @@ fn test_a_waiting_send_hears_how_the_call_ended() -> ! {
     time.sleep(300)
     Conflict("not listening")
   })
-    .start(47750)?
-  let client = grpc.connect("localhost:47750")?
+    .start(27750)?
+  let client = grpc.connect("localhost:27750")?
   let s = client.stream("/shop.Orders/Deaf")?
   /*
     Whole messages nobody reads keep the stream's window (1 MB) shut, so
@@ -496,8 +496,8 @@ fn test_a_waiting_send_hears_how_the_call_ended() -> ! {
 
 // Reflection reads questions until the client is done.
 fn test_reflection_until_the_client_is_done() -> ! {
-  let r = grpc.server().health().reflection([grpc.health_descriptor()]).start(47751)?
-  let client = grpc.connect("localhost:47751")?
+  let r = grpc.server().health().reflection([grpc.health_descriptor()]).start(27751)?
+  let client = grpc.connect("localhost:27751")?
   let s = client.stream("/grpc.reflection.v1.ServerReflection/ServerReflectionInfo")?
   // A number field (not a question) is skipped; list_services is asked.
   s.send(grpc.pb_string(1, "localhost") + grpc.pb_int(9, 1) + grpc.pb_string(7, ""))?
@@ -528,8 +528,8 @@ fn test_a_finished_stream_forgets_after_30_seconds() -> ! {
     .stream("/shop.Orders/One", fn(s: grpc.ServerStream) -> ! {
     s.send("one".to_bytes())?
   })
-    .start(47752)?
-  let client = grpc.connect("localhost:47752")?
+    .start(27752)?
+  let client = grpc.connect("localhost:27752")?
   let s = client.stream("/shop.Orders/One")?
   assert_eq(all(s), "one end")
   time.sleep(31000)

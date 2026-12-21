@@ -133,45 +133,45 @@ fn server_goaway(port: Int, bytes: Bytes) -> Int! {
 }
 
 fn test_a_connection_that_isnt_http2() -> ! {
-  let s = server_side(47601, h2.Options(server: true), false)?
+  let s = server_side(27601, h2.Options(server: true), false)?
   s.raw.write_bytes("GET / HTTP/1.1\r\nHost: localhost\r\n\r\n".to_bytes())
   assert_eq(hear(s.raw, 2000).goaway(), h2.PROTOCOL_ERROR)
 }
 
 fn test_frames_of_the_wrong_size() -> ! {
   // Over the 16384 bytes this side allows.
-  assert_eq(server_goaway(47602, b([0, 64, 1, h2.DATA, 0, 0, 0, 0, 1]))?, h2.FRAME_SIZE_ERROR)
-  assert_eq(server_goaway(47602, frame(h2.RST_STREAM, 0, 1, b([0, 0])))?, h2.FRAME_SIZE_ERROR)
-  assert_eq(server_goaway(47602, frame(h2.PING, 0, 0, b([1, 2, 3])))?, h2.FRAME_SIZE_ERROR)
-  assert_eq(server_goaway(47602, frame(h2.SETTINGS, 0, 0, b([0, 1, 0])))?, h2.FRAME_SIZE_ERROR)
-  assert_eq(server_goaway(47602, frame(h2.SETTINGS, h2.ACK, 0, h2.setting(1, 0)))?, h2.FRAME_SIZE_ERROR)
-  assert_eq(server_goaway(47602, frame(h2.WINDOW_UPDATE, 0, 0, b([0, 0])))?, h2.FRAME_SIZE_ERROR)
-  assert_eq(server_goaway(47602, frame(h2.GOAWAY, 0, 0, b([0, 0, 0])))?, h2.PROTOCOL_ERROR)
+  assert_eq(server_goaway(27602, b([0, 64, 1, h2.DATA, 0, 0, 0, 0, 1]))?, h2.FRAME_SIZE_ERROR)
+  assert_eq(server_goaway(27602, frame(h2.RST_STREAM, 0, 1, b([0, 0])))?, h2.FRAME_SIZE_ERROR)
+  assert_eq(server_goaway(27602, frame(h2.PING, 0, 0, b([1, 2, 3])))?, h2.FRAME_SIZE_ERROR)
+  assert_eq(server_goaway(27602, frame(h2.SETTINGS, 0, 0, b([0, 1, 0])))?, h2.FRAME_SIZE_ERROR)
+  assert_eq(server_goaway(27602, frame(h2.SETTINGS, h2.ACK, 0, h2.setting(1, 0)))?, h2.FRAME_SIZE_ERROR)
+  assert_eq(server_goaway(27602, frame(h2.WINDOW_UPDATE, 0, 0, b([0, 0])))?, h2.FRAME_SIZE_ERROR)
+  assert_eq(server_goaway(27602, frame(h2.GOAWAY, 0, 0, b([0, 0, 0])))?, h2.PROTOCOL_ERROR)
 }
 
 fn test_frames_on_the_wrong_stream() -> ! {
-  assert_eq(server_goaway(47603, frame(h2.DATA, 0, 0, b([1])))?, h2.PROTOCOL_ERROR)
-  assert_eq(server_goaway(47603, frame(h2.HEADERS, h2.END_HEADERS, 0, request_block()))?, h2.PROTOCOL_ERROR)
-  assert_eq(server_goaway(47603, frame(h2.RST_STREAM, 0, 0, h2.be32(h2.CANCEL)))?, h2.PROTOCOL_ERROR)
-  assert_eq(server_goaway(47603, frame(h2.SETTINGS, 0, 1, "".to_bytes()))?, h2.PROTOCOL_ERROR)
-  assert_eq(server_goaway(47603, frame(h2.PING, 0, 1, b([0, 0, 0, 0, 0, 0, 0, 0])))?, h2.PROTOCOL_ERROR)
-  assert_eq(server_goaway(47603, frame(h2.GOAWAY, 0, 1, h2.be32(0) + h2.be32(0)))?, h2.PROTOCOL_ERROR)
+  assert_eq(server_goaway(27603, frame(h2.DATA, 0, 0, b([1])))?, h2.PROTOCOL_ERROR)
+  assert_eq(server_goaway(27603, frame(h2.HEADERS, h2.END_HEADERS, 0, request_block()))?, h2.PROTOCOL_ERROR)
+  assert_eq(server_goaway(27603, frame(h2.RST_STREAM, 0, 0, h2.be32(h2.CANCEL)))?, h2.PROTOCOL_ERROR)
+  assert_eq(server_goaway(27603, frame(h2.SETTINGS, 0, 1, "".to_bytes()))?, h2.PROTOCOL_ERROR)
+  assert_eq(server_goaway(27603, frame(h2.PING, 0, 1, b([0, 0, 0, 0, 0, 0, 0, 0])))?, h2.PROTOCOL_ERROR)
+  assert_eq(server_goaway(27603, frame(h2.GOAWAY, 0, 1, h2.be32(0) + h2.be32(0)))?, h2.PROTOCOL_ERROR)
   // DATA on a stream the client never opened.
-  assert_eq(server_goaway(47603, frame(h2.DATA, 0, 7, b([1])))?, h2.PROTOCOL_ERROR)
+  assert_eq(server_goaway(27603, frame(h2.DATA, 0, 7, b([1])))?, h2.PROTOCOL_ERROR)
   // A stream number that goes backwards.
   let two = frame(h2.HEADERS, h2.END_HEADERS, 5, request_block()) + frame(h2.HEADERS, h2.END_HEADERS, 3, request_block())
-  assert_eq(server_goaway(47603, two)?, h2.PROTOCOL_ERROR)
+  assert_eq(server_goaway(27603, two)?, h2.PROTOCOL_ERROR)
   // A push, which nobody may send a server (and this side turned off).
-  assert_eq(server_goaway(47603, frame(h2.PUSH_PROMISE, h2.END_HEADERS, 1, h2.be32(2)))?, h2.PROTOCOL_ERROR)
+  assert_eq(server_goaway(27603, frame(h2.PUSH_PROMISE, h2.END_HEADERS, 1, h2.be32(2)))?, h2.PROTOCOL_ERROR)
 }
 
 fn test_settings_out_of_range() -> ! {
-  assert_eq(server_goaway(47604, frame(h2.SETTINGS, 0, 0, h2.setting(2, 2)))?, h2.PROTOCOL_ERROR)
-  assert_eq(server_goaway(47604, frame(h2.SETTINGS, 0, 0, h2.setting(4, h2.MAX_WINDOW + 1)))?, h2.FLOW_CONTROL_ERROR)
-  assert_eq(server_goaway(47604, frame(h2.SETTINGS, 0, 0, h2.setting(5, 100)))?, h2.PROTOCOL_ERROR)
-  assert_eq(server_goaway(47604, frame(h2.SETTINGS, 0, 0, h2.setting(5, 16777216)))?, h2.PROTOCOL_ERROR)
+  assert_eq(server_goaway(27604, frame(h2.SETTINGS, 0, 0, h2.setting(2, 2)))?, h2.PROTOCOL_ERROR)
+  assert_eq(server_goaway(27604, frame(h2.SETTINGS, 0, 0, h2.setting(4, h2.MAX_WINDOW + 1)))?, h2.FLOW_CONTROL_ERROR)
+  assert_eq(server_goaway(27604, frame(h2.SETTINGS, 0, 0, h2.setting(5, 100)))?, h2.PROTOCOL_ERROR)
+  assert_eq(server_goaway(27604, frame(h2.SETTINGS, 0, 0, h2.setting(5, 16777216)))?, h2.PROTOCOL_ERROR)
   // In range: no error, and the SETTINGS acknowledged.
-  let s = server_side(47604, h2.Options(server: true), true)?
+  let s = server_side(27604, h2.Options(server: true), true)?
   s.raw.write_bytes(frame(h2.SETTINGS, 0, 0, h2.setting(5, 32768) + h2.setting(99, 7)))
   let h = hear(s.raw, 500)
   assert_eq(h.goaway(), -1)
@@ -181,25 +181,25 @@ fn test_settings_out_of_range() -> ! {
 
 fn test_header_blocks_that_break_the_rules() -> ! {
   // Padded, without its padding length; padding longer than the frame.
-  assert_eq(server_goaway(47605, frame(h2.HEADERS, h2.END_HEADERS | h2.PADDED, 1, "".to_bytes()))?, h2.PROTOCOL_ERROR)
-  assert_eq(server_goaway(47605, frame(h2.HEADERS, h2.END_HEADERS | h2.PADDED, 1, b([200, 1, 2])))?, h2.PROTOCOL_ERROR)
+  assert_eq(server_goaway(27605, frame(h2.HEADERS, h2.END_HEADERS | h2.PADDED, 1, "".to_bytes()))?, h2.PROTOCOL_ERROR)
+  assert_eq(server_goaway(27605, frame(h2.HEADERS, h2.END_HEADERS | h2.PADDED, 1, b([200, 1, 2])))?, h2.PROTOCOL_ERROR)
   // Interrupted by another frame, and CONTINUATION out of nowhere.
   let cut = frame(h2.HEADERS, 0, 1, request_block()) + frame(h2.PING, 0, 0, b([0, 0, 0, 0, 0, 0, 0, 0]))
-  assert_eq(server_goaway(47605, cut)?, h2.PROTOCOL_ERROR)
-  assert_eq(server_goaway(47605, frame(h2.CONTINUATION, h2.END_HEADERS, 1, request_block()))?, h2.PROTOCOL_ERROR)
+  assert_eq(server_goaway(27605, cut)?, h2.PROTOCOL_ERROR)
+  assert_eq(server_goaway(27605, frame(h2.CONTINUATION, h2.END_HEADERS, 1, request_block()))?, h2.PROTOCOL_ERROR)
   // HPACK it can't read.
-  assert_eq(server_goaway(47605, frame(h2.HEADERS, h2.END_HEADERS, 1, b([255])))?, h2.COMPRESSION_ERROR)
+  assert_eq(server_goaway(27605, frame(h2.HEADERS, h2.END_HEADERS, 1, b([255])))?, h2.COMPRESSION_ERROR)
   // A header block over 1 MB, in pieces.
   var big = frame(h2.HEADERS, 0, 1, request_block())
   let piece = b(List.filled(16000, 120))
   for _ in 0..70 {
     big = big + frame(h2.CONTINUATION, 0, 1, piece)
   }
-  assert_eq(server_goaway(47605, big)?, h2.ENHANCE_YOUR_CALM)
+  assert_eq(server_goaway(27605, big)?, h2.ENHANCE_YOUR_CALM)
 }
 
 fn test_headers_in_pieces_padded_and_with_priority() -> ! {
-  let s = server_side(47606, h2.Options(server: true), true)?
+  let s = server_side(27606, h2.Options(server: true), true)?
   let block = request_block()
   let half = block.len() / 2
   // HEADERS, then CONTINUATION: one request.
@@ -292,7 +292,7 @@ fn answer_block() -> Bytes {
 }
 
 fn test_answers_in_pieces_and_padded() -> ! {
-  let c = client_side(47611, h2.Options(), "".to_bytes())?
+  let c = client_side(27611, h2.Options(), "".to_bytes())?
   let o = open(c, ASK, false)?
   // Headers in two pieces, then padded data that ends the stream.
   let block = answer_block() + hpack.hp_new("x-city", "Laval")
@@ -312,13 +312,13 @@ fn test_answers_in_pieces_and_padded() -> ! {
 
 fn test_data_that_breaks_the_rules() -> ! {
   // Padding as long as the frame: the connection ends.
-  let c = client_side(47612, h2.Options(), "".to_bytes())?
+  let c = client_side(27612, h2.Options(), "".to_bytes())?
   let o = open(c, ASK, false)?
   c.raw.write_bytes(frame(h2.DATA, h2.PADDED, o.id, b([4, 1, 2, 3])))
   assert_eq(hear(c.raw, 1000).goaway(), h2.PROTOCOL_ERROR)
 
   // Data after the server ended the stream: that stream is reset.
-  let c2 = client_side(47612, h2.Options(), "".to_bytes())?
+  let c2 = client_side(27612, h2.Options(), "".to_bytes())?
   let o2 = open(c2, ASK, false)?
   c2.raw.write_bytes(frame(h2.HEADERS, h2.END_HEADERS | h2.END_STREAM, o2.id, answer_block()))
   assert_eq(next_note(o2), "headers :status=200 end")
@@ -328,7 +328,7 @@ fn test_data_that_breaks_the_rules() -> ! {
   c2.raw.close()
 
   // More than the stream's window (1 MB): that stream is reset.
-  let c3 = client_side(47612, h2.Options(), "".to_bytes())?
+  let c3 = client_side(27612, h2.Options(), "".to_bytes())?
   let o3 = open(c3, ASK, false)?
   c3.raw.write_bytes(frame(h2.HEADERS, h2.END_HEADERS, o3.id, answer_block()))
   let chunk = b(List.filled(16384, 97))
@@ -342,7 +342,7 @@ fn test_data_that_breaks_the_rules() -> ! {
 }
 
 fn test_a_server_may_not_push_or_open_streams() -> ! {
-  let c = client_side(47613, h2.Options(), "".to_bytes())?
+  let c = client_side(27613, h2.Options(), "".to_bytes())?
   let o = open(c, ASK, false)?
   // Its answer to a stream that already ended is dropped, quietly.
   c.inbox.send(h2.Cancel(o.id, h2.CANCEL))
@@ -358,11 +358,11 @@ fn test_a_server_may_not_push_or_open_streams() -> ! {
 }
 
 fn test_a_server_without_a_place_for_new_streams() -> ! {
-  let l = match net.listen(47614) {
+  let l = match net.listen(27614) {
     some(x) -> x
     none -> return Unavailable("port")
   }
-  let raw = net.connect("127.0.0.1", 47614)?
+  let raw = net.connect("127.0.0.1", 27614)?
   let conn = l.accept() ?? panic("no connection")
   l.close_listener()
   h2.start(h2.Link(plain: conn), h2.Options(server: true, max_streams: 1), none)
@@ -374,11 +374,11 @@ fn test_a_server_without_a_place_for_new_streams() -> ! {
 // ---------------------------------------------------------------- flow control
 
 fn test_windows_that_break_the_rules() -> ! {
-  assert_eq(server_goaway(47615, frame(h2.WINDOW_UPDATE, 0, 0, h2.be32(0)))?, h2.PROTOCOL_ERROR)
-  assert_eq(server_goaway(47615, frame(h2.WINDOW_UPDATE, 0, 0, h2.be32(h2.MAX_WINDOW)))?, h2.FLOW_CONTROL_ERROR)
+  assert_eq(server_goaway(27615, frame(h2.WINDOW_UPDATE, 0, 0, h2.be32(0)))?, h2.PROTOCOL_ERROR)
+  assert_eq(server_goaway(27615, frame(h2.WINDOW_UPDATE, 0, 0, h2.be32(h2.MAX_WINDOW)))?, h2.FLOW_CONTROL_ERROR)
 
   // On a stream: 0, and past 2^31 - 1, reset just that stream.
-  let c = client_side(47615, h2.Options(), "".to_bytes())?
+  let c = client_side(27615, h2.Options(), "".to_bytes())?
   let o = open(c, ASK, false)?
   c.raw.write_bytes(frame(h2.WINDOW_UPDATE, 0, o.id, h2.be32(0)))
   assert_eq(hear(c.raw, 500).reset(o.id), h2.PROTOCOL_ERROR)
@@ -394,7 +394,7 @@ fn test_windows_that_break_the_rules() -> ! {
 // Data waits for the window; trailers wait for the data; the window opens.
 fn test_data_waits_for_the_window() -> ! {
   // The server lets a stream send 10 bytes at first.
-  let c = client_side(47616, h2.Options(), h2.setting(4, 10))?
+  let c = client_side(27616, h2.Options(), h2.setting(4, 10))?
   let o = open(c, ASK, false)?
   c.inbox.send(h2.Send(o.id, "abcdefghijklmnopqrst".to_bytes(), false))
   // Trailers while data waits: they go after it.
@@ -419,7 +419,7 @@ fn test_data_waits_for_the_window() -> ! {
 
 // Read data gives the window back, in WINDOW_UPDATE frames.
 fn test_the_window_is_given_back_once_read() -> ! {
-  let c = client_side(47617, h2.Options(), "".to_bytes())?
+  let c = client_side(27617, h2.Options(), "".to_bytes())?
   let o = open(c, ASK, false)?
   c.raw.write_bytes(frame(h2.HEADERS, h2.END_HEADERS, o.id, answer_block()))
   next_note(o)
@@ -448,7 +448,7 @@ fn test_the_window_is_given_back_once_read() -> ! {
 
 // The connection's window is 16 MB, over every stream.
 fn test_more_data_than_the_connection_allows() -> ! {
-  let c = client_side(47618, h2.Options(), "".to_bytes())?
+  let c = client_side(27618, h2.Options(), "".to_bytes())?
   let chunk = b(List.filled(16384, 97))
   var all = "".to_bytes()
   for _ in 0..17 {
@@ -465,7 +465,7 @@ fn test_more_data_than_the_connection_allows() -> ! {
 
 // Headers bigger than a frame go in CONTINUATION frames.
 fn test_big_headers_go_in_pieces() -> ! {
-  let c = client_side(47619, h2.Options(), "".to_bytes())?
+  let c = client_side(27619, h2.Options(), "".to_bytes())?
   var ask = ASK
   ask.push("x-note")
   ask.push(b(List.filled(24000, 120)).to_string() ?? "")
@@ -480,7 +480,7 @@ fn test_big_headers_go_in_pieces() -> ! {
 
 fn test_pings_are_answered_and_a_silent_peer_is_lost() -> ! {
   // Setting up takes about 400 ms, so the first ping comes after it.
-  let c = client_side(47620, h2.Options(ping_every_ms: 300, ping_timeout_ms: 400), "".to_bytes())?
+  let c = client_side(27620, h2.Options(ping_every_ms: 300, ping_timeout_ms: 400), "".to_bytes())?
   // The peer's ping is answered with the same 8 bytes.
   c.raw.write_bytes(frame(h2.PING, 0, 0, "montreal".to_bytes()))
   let heard = hear(c.raw, 150)
@@ -503,7 +503,7 @@ fn test_pings_are_answered_and_a_silent_peer_is_lost() -> ! {
 
 fn test_a_server_closes_gracefully_or_not() -> ! {
   // GOAWAY, then the calls under way get grace_ms to end.
-  let s = server_side(47621, h2.Options(server: true, grace_ms: 300), true)?
+  let s = server_side(27621, h2.Options(server: true, grace_ms: 300), true)?
   s.raw.write_bytes(frame(h2.HEADERS, h2.END_HEADERS, 1, request_block()))
   s.arrivals.receive_within(1000) ?? panic("no request")
   s.inbox.send(h2.Shut(false))
@@ -516,7 +516,7 @@ fn test_a_server_closes_gracefully_or_not() -> ! {
   assert(hear(s.raw, 1000).closed, "closed after grace_ms")
 
   // At once.
-  let s2 = server_side(47621, h2.Options(server: true), true)?
+  let s2 = server_side(27621, h2.Options(server: true), true)?
   s2.inbox.send(h2.Shut(true))
   let h = hear(s2.raw, 1000)
   assert_eq(h.goaway(), h2.NO_ERROR)
@@ -524,16 +524,16 @@ fn test_a_server_closes_gracefully_or_not() -> ! {
 }
 
 fn test_idle_and_old_connections_are_closed() -> ! {
-  let s = server_side(47622, h2.Options(server: true, max_idle_ms: 100), true)?
+  let s = server_side(27622, h2.Options(server: true, max_idle_ms: 100), true)?
   assert_eq(hear(s.raw, 500).goaway(), h2.NO_ERROR)
-  let s2 = server_side(47622, h2.Options(server: true, max_age_ms: 100), true)?
+  let s2 = server_side(27622, h2.Options(server: true, max_age_ms: 100), true)?
   assert_eq(hear(s2.raw, 500).goaway(), h2.NO_ERROR)
 }
 
 // At most one stream at a time: a second waits, and starts when the
 // first ends.
 fn test_streams_wait_for_the_servers_limit() -> ! {
-  let c = client_side(47623, h2.Options(), h2.setting(3, 1))?
+  let c = client_side(27623, h2.Options(), h2.setting(3, 1))?
   let first = open(c, ASK, false)?
   // Two wait, in order: each starts when the one before it ends.
   let waiting: Channel[h2.Note] = channel(10)
@@ -569,7 +569,7 @@ fn loop_until_opened(notes: Channel[h2.Note], id: Int) {
 // The server's GOAWAY: streams it didn't start, and ones waiting for a
 // free stream, can go elsewhere; new ones are refused.
 fn test_the_servers_goaway() -> ! {
-  let c = client_side(47625, h2.Options(), h2.setting(3, 2))?
+  let c = client_side(27625, h2.Options(), h2.setting(3, 2))?
   let first = open(c, ASK, false)?
   let second = open(c, ASK, false)?
   let third: Channel[h2.Note] = channel(10)
@@ -595,7 +595,7 @@ fn test_the_servers_goaway() -> ! {
   c.raw.close()
 
   // A GOAWAY with an error: the streams it didn't start hear why.
-  let c2 = client_side(47625, h2.Options(), "".to_bytes())?
+  let c2 = client_side(27625, h2.Options(), "".to_bytes())?
   let o = open(c2, ASK, false)?
   c2.raw.write_bytes(frame(h2.GOAWAY, 0, 0, h2.be32(0) + h2.be32(h2.INTERNAL_ERROR)))
   assert_eq(next_note(o), "gone unprocessed")
@@ -605,7 +605,7 @@ fn test_the_servers_goaway() -> ! {
 // A connection told to open at most two streams.
 fn test_a_limit_on_streams_per_connection() -> ! {
   let report: Channel[h2.Event] = channel(10)
-  let c = client_side(47624, h2.Options(stream_limit: 2, report: report, generation: 7, grace_ms: 200), "".to_bytes())?
+  let c = client_side(27624, h2.Options(stream_limit: 2, report: report, generation: 7, grace_ms: 200), "".to_bytes())?
   let a = open(c, ASK, false)?
   let b2 = open(c, ASK, false)?
   assert_eq(b2.id, 3)
@@ -672,7 +672,7 @@ fn wait_forever() {
 // A server's stream has a process answering it: a reset stops it, and a
 // stream already gone stops its owner at once.
 fn test_the_process_answering_a_stream_is_stopped() -> ! {
-  let s = server_side(47626, h2.Options(server: true), true)?
+  let s = server_side(27626, h2.Options(server: true), true)?
   s.raw.write_bytes(frame(h2.HEADERS, h2.END_HEADERS, 1, request_block()))
   s.arrivals.receive_within(1000) ?? panic("no request")
   let answering = spawn wait_forever()
@@ -701,7 +701,7 @@ fn test_the_process_answering_a_stream_is_stopped() -> ! {
 // The connection is lost: open streams hear it, and so do ones waiting
 // for a free stream (those never started).
 fn test_a_lost_connection_tells_every_stream() -> ! {
-  let c = client_side(47627, h2.Options(), h2.setting(3, 1))?
+  let c = client_side(27627, h2.Options(), h2.setting(3, 1))?
   let open_one = open(c, ASK, false)?
   let waiting: Channel[h2.Note] = channel(10)
   c.inbox.send(h2.Open(ASK, false, waiting))

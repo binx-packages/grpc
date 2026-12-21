@@ -96,7 +96,7 @@ fn both(port: Int, behave: fn(h2.Arrival)) -> List[String]! {
 // ---------------------------------------------------------------- the tests
 
 fn test_an_http_error_from_a_proxy() -> ! {
-  let got = both(47701, fn(a: h2.Arrival) {
+  let got = both(27701, fn(a: h2.Arrival) {
     a.inbox.send(h2.Head(a.stream, [":status", "503"], true))
   })?
   assert_eq(got[0], "UNAVAILABLE: the server answered HTTP 503, not gRPC")
@@ -104,7 +104,7 @@ fn test_an_http_error_from_a_proxy() -> ! {
 }
 
 fn test_a_web_page_instead_of_grpc() -> ! {
-  let got = both(47702, fn(a: h2.Arrival) {
+  let got = both(27702, fn(a: h2.Arrival) {
     a.inbox.send(h2.Head(a.stream, [":status", "200", "content-type", "text/html"], true))
   })?
   assert_eq(got[0], "INTERNAL: the server answered with content-type `text/html`, not gRPC's")
@@ -112,7 +112,7 @@ fn test_a_web_page_instead_of_grpc() -> ! {
 }
 
 fn test_trailers_without_a_status() -> ! {
-  let got = both(47703, fn(a: h2.Arrival) {
+  let got = both(27703, fn(a: h2.Arrival) {
     a.inbox.send(h2.Head(a.stream, GRPC_HEAD, false))
     a.inbox.send(h2.Head(a.stream, ["x-city", "Laval"], true))
   })?
@@ -121,7 +121,7 @@ fn test_trailers_without_a_status() -> ! {
 }
 
 fn test_an_end_without_trailers() -> ! {
-  let got = both(47704, fn(a: h2.Arrival) {
+  let got = both(27704, fn(a: h2.Arrival) {
     a.inbox.send(h2.Head(a.stream, GRPC_HEAD, false))
     a.inbox.send(h2.Send(a.stream, frame(0, 2, "ok".to_bytes()), true))
   })?
@@ -130,17 +130,17 @@ fn test_an_end_without_trailers() -> ! {
 }
 
 fn test_a_status_in_the_middle_of_a_message() -> ! {
-  let got = both(47705, answers(frame(0, 8, "half".to_bytes()), GRPC_HEAD))?
+  let got = both(27705, answers(frame(0, 8, "half".to_bytes()), GRPC_HEAD))?
   assert_eq(got[0], "INTERNAL: a unary call needs exactly one message back, and got 0")
   assert_eq(got[1], "INTERNAL: the call ended in the middle of a message")
 }
 
 fn test_the_server_cancels_or_breaks_the_stream() -> ! {
-  let cancelled = both(47706, fn(a: h2.Arrival) {
+  let cancelled = both(27706, fn(a: h2.Arrival) {
     a.inbox.send(h2.Cancel(a.stream, h2.CANCEL))
   })?
   assert_eq(cancelled[0], "CANCELLED: the server cancelled the call")
-  let broken = both(47707, fn(a: h2.Arrival) {
+  let broken = both(27707, fn(a: h2.Arrival) {
     a.inbox.send(h2.Cancel(a.stream, h2.INTERNAL_ERROR))
   })?
   assert_eq(broken[0], "INTERNAL: the server ended the call with HTTP/2 error 2")
@@ -148,7 +148,7 @@ fn test_the_server_cancels_or_breaks_the_stream() -> ! {
 }
 
 fn test_a_broken_compression_flag() -> ! {
-  let got = both(47708, answers(frame(2, 2, "ok".to_bytes()), GRPC_HEAD))?
+  let got = both(27708, answers(frame(2, 2, "ok".to_bytes()), GRPC_HEAD))?
   assert_eq(got[0], "INTERNAL: a message with a broken compression flag")
   assert_eq(got[1], got[0])
 }
@@ -156,30 +156,30 @@ fn test_a_broken_compression_flag() -> ! {
 fn test_a_message_over_the_limit() -> ! {
   // Its length says 100 bytes: over the 10 this client takes, even
   // before the bytes come.
-  let got = both(47709, answers(frame(0, 100, "abc".to_bytes()), GRPC_HEAD))?
+  let got = both(27709, answers(frame(0, 100, "abc".to_bytes()), GRPC_HEAD))?
   assert_eq(got[0], "RESOURCE_EXHAUSTED: a message of 100 bytes, over the 10 this client accepts")
   assert_eq(got[1], "RESOURCE_EXHAUSTED: a message of 100 bytes, over the 10 allowed")
 }
 
 fn test_two_answers_to_a_unary_call() -> ! {
-  let got = both(47710, answers(frame(0, 1, "a".to_bytes()) + frame(0, 1, "b".to_bytes()), GRPC_HEAD))?
+  let got = both(27710, answers(frame(0, 1, "a".to_bytes()) + frame(0, 1, "b".to_bytes()), GRPC_HEAD))?
   assert_eq(got[0], "INTERNAL: a unary call needs exactly one message back, and got 2")
   assert_eq(got[1], "ok")
 }
 
 fn test_compressed_answers_that_dont_decompress() -> ! {
   let head = [":status", "200", "content-type", "application/grpc", "grpc-encoding", "gzip"]
-  let got = both(47711, answers(frame(1, 4, "nope".to_bytes()), head))?
+  let got = both(27711, answers(frame(1, 4, "nope".to_bytes()), head))?
   assert_eq(got[0].starts_with("INTERNAL: a compressed message gzip can't read"), true)
   assert_eq(got[1], got[0])
 }
 
 // The call ended before any headers: asking for them gives none.
 fn test_headers_of_a_call_that_never_had_any() -> ! {
-  odd_server(47712, fn(a: h2.Arrival) {
+  odd_server(27712, fn(a: h2.Arrival) {
     a.inbox.send(h2.Cancel(a.stream, h2.CANCEL))
   })?
-  let client = grpc.connect("localhost:47712")?
+  let client = grpc.connect("localhost:27712")?
   let s = client.stream("/shop.Orders/Watch")?
   assert_eq(s.headers().len(), 0)
   client.close()
@@ -188,10 +188,10 @@ fn test_headers_of_a_call_that_never_had_any() -> ! {
 // A server that refuses calls before starting them (REFUSED_STREAM): tried
 // again once, then the client says so.
 fn test_a_server_that_refuses_calls() -> ! {
-  odd_server(47713, fn(a: h2.Arrival) {
+  odd_server(27713, fn(a: h2.Arrival) {
     a.inbox.send(h2.Cancel(a.stream, h2.REFUSED_STREAM))
   })?
-  assert_eq(unary(47713), "UNAVAILABLE: the server refused the call before starting it")
+  assert_eq(unary(27713), "UNAVAILABLE: the server refused the call before starting it")
 }
 
 /*
@@ -203,11 +203,11 @@ fn test_data_after_the_client_ended_the_call() -> ! {
   for _ in 0..16 {
     more = more + more
   }
-  odd_server(47714, fn(a: h2.Arrival) {
+  odd_server(27714, fn(a: h2.Arrival) {
     a.inbox.send(h2.Head(a.stream, GRPC_HEAD, false))
     a.inbox.send(h2.Send(a.stream, frame(2, 1, "x".to_bytes()) + more, false))
   })?
-  assert_eq(streamed(47714), "INTERNAL: a message with a broken compression flag")
+  assert_eq(streamed(27714), "INTERNAL: a message with a broken compression flag")
 }
 
 // A server that, on its first connection, reads a call and then says with
@@ -215,12 +215,12 @@ fn test_data_after_the_client_ended_the_call() -> ! {
 // client sends the call again on a new connection (gRPC's transparent
 // retry), which the same server answers.
 fn test_a_call_the_server_never_started_is_sent_again() -> ! {
-  let l = match net.listen(47715) {
+  let l = match net.listen(27715) {
     some(x) -> x
-    none -> return Unavailable("can't listen on 47715")
+    none -> return Unavailable("can't listen on 27715")
   }
   spawn goaway_first(l)
-  let client = grpc.connect("localhost:47715")?
+  let client = grpc.connect("localhost:27715")?
   assert_eq(client.call("/shop.Orders/Get", "hi".to_bytes())?.to_string() ?? "", "again")
   client.close()
 }

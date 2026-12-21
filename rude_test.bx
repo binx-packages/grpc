@@ -153,60 +153,60 @@ fn server(port: Int) -> grpc.Running! {
 // ---------------------------------------------------------------- the tests
 
 fn test_requests_that_arent_grpc() -> ! {
-  let r = server(47721)?
-  assert_eq(ask(47721, with(ASK, ":method", "GET"), "".to_bytes(), false), "405")
-  assert_eq(ask(47721, with(ASK, "content-type", "application/x-www-form-urlencoded"), "".to_bytes(), false), "415")
+  let r = server(27721)?
+  assert_eq(ask(27721, with(ASK, ":method", "GET"), "".to_bytes(), false), "405")
+  assert_eq(ask(27721, with(ASK, "content-type", "application/x-www-form-urlencoded"), "".to_bytes(), false), "415")
   r.stop()
 }
 
 fn test_broken_settings_in_the_request() -> ! {
-  let r = server(47722)?
+  let r = server(27722)?
   let ok = frame(0, 2, "hi".to_bytes())
-  assert_eq(ask(47722, with(ASK, "grpc-timeout", "5x"), ok, false), "200 13 a grpc-timeout that isn't one: `5x` 0")
-  assert_eq(ask(47722, with(ASK, "grpc-encoding", "snappy"), ok, false), "200 12 messages compressed with snappy aren't supported (gzip is) 0")
+  assert_eq(ask(27722, with(ASK, "grpc-timeout", "5x"), ok, false), "200 13 a grpc-timeout that isn't one: `5x` 0")
+  assert_eq(ask(27722, with(ASK, "grpc-encoding", "snappy"), ok, false), "200 12 messages compressed with snappy aren't supported (gzip is) 0")
   // Both right: the answer comes.
-  assert_eq(ask(47722, with(ASK, "grpc-timeout", "2S"), ok, false), "200 0  7")
+  assert_eq(ask(27722, with(ASK, "grpc-timeout", "2S"), ok, false), "200 0  7")
   r.stop()
 }
 
 fn test_broken_unary_requests() -> ! {
-  let r = server(47723)?
-  assert_eq(ask(47723, ASK, frame(2, 2, "hi".to_bytes()), false), "200 13 a message with a broken compression flag 0")
+  let r = server(27723)?
+  assert_eq(ask(27723, ASK, frame(2, 2, "hi".to_bytes()), false), "200 13 a message with a broken compression flag 0")
   // Its length says 100: over the 30 this server takes.
-  assert_eq(ask(47723, ASK, frame(0, 100, "hi".to_bytes()), false), "200 8 a request of 100 bytes, over the 30 this server accepts 0")
-  assert_eq(ask(47723, ASK, frame(0, 1, "a".to_bytes()) + frame(0, 1, "b".to_bytes()), false), "200 13 a unary call takes exactly one message, and got 2 0")
+  assert_eq(ask(27723, ASK, frame(0, 100, "hi".to_bytes()), false), "200 8 a request of 100 bytes, over the 30 this server accepts 0")
+  assert_eq(ask(27723, ASK, frame(0, 1, "a".to_bytes()) + frame(0, 1, "b".to_bytes()), false), "200 13 a unary call takes exactly one message, and got 2 0")
   let gz = with(ASK, "grpc-encoding", "gzip")
-  assert_eq(ask(47723, gz, frame(1, 4, "nope".to_bytes()), false).starts_with("200 13 a compressed message gzip can't read"), true)
+  assert_eq(ask(27723, gz, frame(1, 4, "nope".to_bytes()), false).starts_with("200 13 a compressed message gzip can't read"), true)
   // gzip that reads, and trailers from the client: the answer comes.
   let packed = gzip.compress("hi".to_bytes())
-  assert_eq(ask(47723, gz, frame(1, packed.len(), packed), true), "200 0  7")
+  assert_eq(ask(27723, gz, frame(1, packed.len(), packed), true), "200 0  7")
   r.stop()
 }
 
 fn test_broken_streams() -> ! {
-  let r = server(47724)?
+  let r = server(27724)?
   let count_path = with(ASK, ":path", "/shop.Orders/Count")
   // Trailers end the client's side like END_STREAM.
-  assert_eq(ask(47724, count_path, frame(0, 1, "a".to_bytes()) + frame(0, 1, "b".to_bytes()), true), "200 0  6")
+  assert_eq(ask(27724, count_path, frame(0, 1, "a".to_bytes()) + frame(0, 1, "b".to_bytes()), true), "200 0  6")
   // The last message is cut off.
-  assert_eq(ask(47724, count_path, frame(0, 1, "a".to_bytes()) + frame(0, 5, "b".to_bytes()), false), "200 13 the client's last message was cut off 0")
-  assert_eq(ask(47724, count_path, frame(2, 1, "a".to_bytes()), false), "200 13 a message with a broken compression flag 0")
-  assert_eq(ask(47724, count_path, frame(0, 50, "a".to_bytes()), false), "200 8 a message of 50 bytes, over the 30 allowed 0")
-  assert_eq(ask(47724, with(count_path, "grpc-encoding", "gzip"), frame(1, 4, "nope".to_bytes()), false).starts_with("200 13 a compressed message gzip can't read"), true)
+  assert_eq(ask(27724, count_path, frame(0, 1, "a".to_bytes()) + frame(0, 5, "b".to_bytes()), false), "200 13 the client's last message was cut off 0")
+  assert_eq(ask(27724, count_path, frame(2, 1, "a".to_bytes()), false), "200 13 a message with a broken compression flag 0")
+  assert_eq(ask(27724, count_path, frame(0, 50, "a".to_bytes()), false), "200 8 a message of 50 bytes, over the 30 allowed 0")
+  assert_eq(ask(27724, with(count_path, "grpc-encoding", "gzip"), frame(1, 4, "nope".to_bytes()), false).starts_with("200 13 a compressed message gzip can't read"), true)
   r.stop()
 }
 
 fn test_requests_after_the_answer_or_to_no_method() -> ! {
-  let r = server(47725)?
+  let r = server(27725)?
   // A path that isn't /service/method.
-  assert_eq(ask(47725, with(ASK, ":path", "/nothing"), frame(0, 1, "a".to_bytes()), false).starts_with("200 12 "), true)
+  assert_eq(ask(27725, with(ASK, ":path", "/nothing"), frame(0, 1, "a".to_bytes()), false).starts_with("200 12 "), true)
   // The server ended the call; the client's messages that come after are
   // dropped (and its window given back).
   let done = with(ASK, ":path", "/shop.Orders/Done")
-  assert_eq(ask_then(47725, done, frame(0, 1, "a".to_bytes()), true, frame(0, 1, "b".to_bytes()), 100), "200 0  0")
+  assert_eq(ask_then(27725, done, frame(0, 1, "a".to_bytes()), true, frame(0, 1, "b".to_bytes()), 100), "200 0  0")
   // A broken message ends the call at once; the handler, still running,
   // ends later without changing that.
   let slow = with(ASK, ":path", "/shop.Orders/Slow")
-  assert_eq(ask_then(47725, slow, frame(2, 1, "a".to_bytes()), false, "".to_bytes(), 500), "200 13 a message with a broken compression flag 0")
+  assert_eq(ask_then(27725, slow, frame(2, 1, "a".to_bytes()), false, "".to_bytes(), 500), "200 13 a message with a broken compression flag 0")
   r.stop()
 }
