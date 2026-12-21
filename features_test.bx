@@ -160,10 +160,18 @@ fn test_a_retry_policy_tries_again() -> ! {
   // Codes not listed aren't tried again.
   assert_eq(code(plain.retry(5, [grpc.ABORTED]).call("/shop.Orders/Flaky", "".to_bytes())), grpc.UNAVAILABLE)
 
-  // Never past the deadline.
+  /*
+    Never past the deadline. It ends with the last try's UNAVAILABLE when
+    the next wait wouldn't fit, or DEADLINE_EXCEEDED when the deadline
+    passes during a try (on a slow computer): both are right.
+  */
   let t0 = time.now_ms()
-  assert_eq(code(plain.timeout(150).retry(10, [grpc.UNAVAILABLE]).call("/shop.Orders/Down", "".to_bytes())), grpc.UNAVAILABLE)
+  let last = code(plain.timeout(150).retry(10, [grpc.UNAVAILABLE]).call("/shop.Orders/Down", "".to_bytes()))
+  assert(last == grpc.UNAVAILABLE or last == grpc.DEADLINE_EXCEEDED, "ended with {grpc.code_name(last)}")
   assert(time.now_ms() - t0 < 1000, "took {time.now_ms() - t0} ms")
+  // The first wait is 80 to 120 ms: with 60 ms in all, there's no room
+  // for it after the first try, so the call ends with that try's status.
+  assert_eq(code(plain.timeout(60).retry(10, [grpc.UNAVAILABLE]).call("/shop.Orders/Down", "".to_bytes())), grpc.UNAVAILABLE)
 
   assert_eq(code(plain.retry(0, []).call("/shop.Orders/Flaky", "".to_bytes())), grpc.INVALID_ARGUMENT)
   match grpc.dial("127.0.0.1:47433").retry(11, []).connect() {

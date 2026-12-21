@@ -336,3 +336,18 @@ fn test_data_after_the_end_only_gives_back_the_window() -> ! {
     _ -> panic("the window wasn't given back")
   }
 }
+
+// The call ends while this side is still writing: a close_send succeeds
+// (receive gives the call's result), a message being sent didn't make it.
+fn test_the_end_crossing_a_close_or_a_send() -> ! {
+  let sends: Channel[grpc.Outcome] = channel(10)
+  var e = grpc.Engine(server: false, notes: channel(), sends: sends, reads: channel(), max_in: -1, max_out: -1, gzip_out: false, done: true, sending: true, closed_send: true)
+  e.answer()
+  assert_eq((sends.receive_within(0) ?? panic("no answer")).ok, true)
+  assert_eq(e.sending, false)
+
+  var m = grpc.Engine(server: false, notes: channel(), sends: sends, reads: channel(), max_in: -1, max_out: -1, gzip_out: false, done: true, sending: true)
+  m.answer()
+  let o = sends.receive_within(0) ?? panic("no answer")
+  assert_eq("{o.ok} {grpc.code_name(o.code)} {o.text}", "false INTERNAL the call has ended")
+}
