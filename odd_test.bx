@@ -8,6 +8,7 @@
 import grpc
 import h2
 import net
+import time
 
 // ---------------------------------------------------------------- odd servers
 
@@ -207,4 +208,55 @@ fn test_data_after_the_client_ended_the_call() -> ! {
     a.inbox.send(h2.Send(a.stream, frame(2, 1, "x".to_bytes()) + more, false))
   })?
   assert_eq(streamed(47714), "INTERNAL: a message with a broken compression flag")
+}
+
+// A server that, on its first connection, reads a call and then says with
+// GOAWAY that it started nothing (as one going away mid-call does). The
+// client sends the call again on a new connection (gRPC's transparent
+// retry), which the same server answers.
+fn test_a_call_the_server_never_started_is_sent_again() -> ! {
+  let l = match net.listen(47715) {
+    some(x) -> x
+    none -> return Unavailable("can't listen on 47715")
+  }
+  spawn goaway_first(l)
+  let client = grpc.connect("localhost:47715")?
+  assert_eq(client.call("/shop.Orders/Get", "hi".to_bytes())?.to_string() ?? "", "again")
+  client.close()
+}
+
+fn goaway_first(l: net.Listener) {
+  // The first connection: the preface and frames up to the call's HEADERS.
+  let c = l.accept() ?? panic("no connection")
+  var got = "".to_bytes()
+  while not has_headers(got) {
+    got = got + (c.read_bytes() ?? panic("the client left"))
+  }
+  // Settings, then GOAWAY: last stream 0, no error.
+  let settings = Bytes.from_list([0, 0, 0, 4, 0, 0, 0, 0, 0]) ?? "".to_bytes()
+  let goaway = Bytes.from_list([0, 0, 8, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]) ?? "".to_bytes()
+  c.write_bytes(settings + goaway)
+  // The client closes once it has read it.
+  c.read_bytes_within(5000) ?? none
+  c.close()
+
+  // The second: a server that answers.
+  let c2 = l.accept() ?? panic("no second connection")
+  let arrivals: Channel[h2.Arrival] = channel(10)
+  h2.start(h2.Link(plain: c2), h2.Options(server: true), arrivals)
+  let a = arrivals.receive() ?? panic("no call")
+  a.inbox.send(h2.Reply(a.stream, GRPC_HEAD, frame(0, 5, "again".to_bytes()), ["grpc-status", "0"]))
+  time.sleep(5000)
+}
+
+// Is there a HEADERS frame after the 24-byte preface?
+fn has_headers(b: Bytes) -> Bool {
+  var at = 24
+  while at + 9 <= b.len() {
+    if b.byte(at + 3) == 1 {
+      return true
+    }
+    at += 9 + (b.byte(at) << 16 | b.byte(at + 1) << 8 | b.byte(at + 2))
+  }
+  false
 }

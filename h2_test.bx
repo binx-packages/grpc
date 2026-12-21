@@ -535,15 +535,35 @@ fn test_idle_and_old_connections_are_closed() -> ! {
 fn test_streams_wait_for_the_servers_limit() -> ! {
   let c = client_side(47623, h2.Options(), h2.setting(3, 1))?
   let first = open(c, ASK, false)?
+  // Two wait, in order: each starts when the one before it ends.
   let waiting: Channel[h2.Note] = channel(10)
+  let after: Channel[h2.Note] = channel(10)
   c.inbox.send(h2.Open(ASK, false, waiting))
+  c.inbox.send(h2.Open(ASK, false, after))
   c.raw.write_bytes(frame(h2.HEADERS, h2.END_HEADERS | h2.END_STREAM, first.id, answer_block()))
   c.inbox.send(h2.Send(first.id, "".to_bytes(), true))
   match waiting.receive_within(1000) ?? panic("the second stream never started") {
     Opened(id, _) -> assert_eq(id, 3)
     _ -> panic("not opened")
   }
+  c.raw.write_bytes(frame(h2.HEADERS, h2.END_HEADERS | h2.END_STREAM, 3, answer_block()))
+  c.inbox.send(h2.Send(3, "".to_bytes(), true))
+  loop_until_opened(after, 5)
   c.raw.close()
+}
+
+// The stream on `notes` opens as number `id` (its notes before that, if
+// any, are skipped).
+fn loop_until_opened(notes: Channel[h2.Note], id: Int) {
+  while true {
+    match notes.receive_within(1000) ?? panic("stream {id} never started") {
+      Opened(got, _) -> {
+        assert_eq(got, id)
+        return
+      }
+      _ -> {}
+    }
+  }
 }
 
 // The server's GOAWAY: streams it didn't start, and ones waiting for a
