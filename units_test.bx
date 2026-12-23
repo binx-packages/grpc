@@ -5,6 +5,8 @@ import base64
 import gzip
 import grpc
 import h2
+import process
+import time
 
 // ---------------------------------------------------------------- status codes
 
@@ -350,4 +352,41 @@ fn test_the_end_crossing_a_close_or_a_send() -> ! {
   m.answer()
   let o = sends.receive_within(0).value() ?? panic("no answer")
   assert_eq("{o.ok} {grpc.code_name(o.code)} {o.text}", "false INTERNAL the call has ended")
+}
+
+// ---------------------------------------------------------------- the guard
+
+// A handler that never answers in time.
+fn too_slow() {
+  time.sleep(60_000)
+}
+
+// The server stops a call at its client's deadline by itself, though the
+// client may hang up first: the client gets DEADLINE_EXCEEDED either way.
+fn test_the_server_stops_a_call_at_its_deadline() -> ! {
+  let inbox: Channel[h2.Event] = channel(10)
+  let notes: Channel[h2.Note] = channel(10)
+  let a = h2.Arrival(stream: 7, fields: [], end: true, notes: notes, inbox: inbox, peer: "")
+
+  // A unary call: the status goes out alone.
+  let unary = spawn too_slow()
+  grpc.guard(unary, 20, a, false)
+  let _ = unary.wait()
+  match inbox.receive_within(0).value() ?? h2.Forgotten {
+    Head(stream, fields, end) -> {
+      assert_eq(stream, 7)
+      assert_eq(end, true)
+      assert(fields.join(" ").contains("grpc-status {grpc.DEADLINE_EXCEEDED}"))
+    }
+    _ -> panic("no status was sent")
+  }
+
+  // A streaming call: its engine is told to finish.
+  let streaming = spawn too_slow()
+  grpc.guard(streaming, 20, a, true)
+  let _ = streaming.wait()
+  match notes.receive_within(0).value() ?? panic("the engine wasn't told") {
+    User(_, data) -> assert_eq(data.to_string() ?? "", "{grpc.DEADLINE_EXCEEDED}\nthe deadline of 20 ms passed\n")
+    _ -> panic("not the end")
+  }
 }
