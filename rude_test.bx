@@ -76,7 +76,7 @@ fn ask_then(port: Int, fields: List[String], body: Bytes, trailers: Bool, more: 
   var message = ""
   var data = "".to_bytes()
   while true {
-    match notes.receive_within(5000) ?? panic("no answer") {
+    match notes.receive_within(5000).value() ?? panic("no answer") {
       Opened(id, mgr) -> {
         stream = id
         mgr.send(h2.Send(id, body, not trailers))

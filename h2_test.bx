@@ -207,10 +207,10 @@ fn test_headers_in_pieces_padded_and_with_priority() -> ! {
   // Padded, with a priority: another.
   let padded = b([3]) + h2.be32(0) + b([16]) + block + b([0, 0, 0])
   s.raw.write_bytes(frame(h2.HEADERS, h2.END_HEADERS | h2.PADDED | h2.PRIORITY_FLAG | h2.END_STREAM, 3, padded))
-  let first = s.arrivals.receive_within(2000) ?? panic("no first request")
+  let first = s.arrivals.receive_within(2000).value() ?? panic("no first request")
   assert_eq(first.stream, 1)
   assert_eq(first.fields[3], "/shop.Orders/Get")
-  let second = s.arrivals.receive_within(2000) ?? panic("no second request")
+  let second = s.arrivals.receive_within(2000).value() ?? panic("no second request")
   assert_eq(second.stream, 3)
   assert_eq(second.end, true)
   s.raw.close()
@@ -254,7 +254,7 @@ type Opened {
 fn open(c: ClientSide, fields: List[String], end: Bool) -> Opened! {
   let notes: Channel[h2.Note] = channel(100)
   c.inbox.send(h2.Open(fields, end, notes))
-  match notes.receive_within(2000) {
+  match notes.receive_within(2000).value() {
     some(n) -> {
       match n {
         Opened(id, _) -> return Opened(id, notes)
@@ -271,7 +271,7 @@ let ASK = [":method", "POST", ":path", "/shop.Orders/Get", ":scheme", "http", ":
 // What a stream's owner heard next, as text: "headers :status=200",
 // "data abc end", "reset 8", "gone", "written", or "nothing".
 fn next_note(o: Opened) -> String {
-  match o.notes.receive_within(2000) {
+  match o.notes.receive_within(2000).value() {
     some(n) -> {
       match n {
         Headers(fields, end) -> "headers {fields.join("=")}{if end { " end" } else { "" }}"
@@ -505,7 +505,7 @@ fn test_a_server_closes_gracefully_or_not() -> ! {
   // GOAWAY, then the calls under way get grace_ms to end.
   let s = server_side(27621, h2.Options(server: true, grace_ms: 300), true)?
   s.raw.write_bytes(frame(h2.HEADERS, h2.END_HEADERS, 1, request_block()))
-  s.arrivals.receive_within(1000) ?? panic("no request")
+  s.arrivals.receive_within(1000).value() ?? panic("no request")
   s.inbox.send(h2.Shut(false))
   let first = hear(s.raw, 100)
   assert_eq(first.goaway(), h2.NO_ERROR)
@@ -542,7 +542,7 @@ fn test_streams_wait_for_the_servers_limit() -> ! {
   c.inbox.send(h2.Open(ASK, false, after))
   c.raw.write_bytes(frame(h2.HEADERS, h2.END_HEADERS | h2.END_STREAM, first.id, answer_block()))
   c.inbox.send(h2.Send(first.id, "".to_bytes(), true))
-  match waiting.receive_within(1000) ?? panic("the second stream never started") {
+  match waiting.receive_within(1000).value() ?? panic("the second stream never started") {
     Opened(id, _) -> assert_eq(id, 3)
     _ -> panic("not opened")
   }
@@ -556,7 +556,7 @@ fn test_streams_wait_for_the_servers_limit() -> ! {
 // any, are skipped).
 fn loop_until_opened(notes: Channel[h2.Note], id: Int) {
   while true {
-    match notes.receive_within(1000) ?? panic("stream {id} never started") {
+    match notes.receive_within(1000).value() ?? panic("stream {id} never started") {
       Opened(got, _) -> {
         assert_eq(got, id)
         return
@@ -578,7 +578,7 @@ fn test_the_servers_goaway() -> ! {
   // GOAWAY, last stream 1: the second and the waiting third never started.
   c.raw.write_bytes(frame(h2.GOAWAY, 0, 0, h2.be32(first.id) + h2.be32(h2.NO_ERROR)))
   assert_eq(next_note(second), "gone unprocessed")
-  match third.receive_within(1000) ?? panic("nothing") {
+  match third.receive_within(1000).value() ?? panic("nothing") {
     Gone(why, unprocessed) -> {
       assert_eq(unprocessed, true)
       assert(why.contains("didn't start this call"), why)
@@ -610,7 +610,7 @@ fn test_a_limit_on_streams_per_connection() -> ! {
   let b2 = open(c, ASK, false)?
   assert_eq(b2.id, 3)
   // The second was the last: it says so.
-  match report.receive_within(1000) {
+  match report.receive_within(1000).value() {
     some(e) -> {
       match e {
         Ended(g) -> assert_eq(g, 7)
@@ -633,7 +633,7 @@ fn test_a_limit_on_streams_per_connection() -> ! {
   // Until it's forgotten, late streams are refused, never left waiting.
   let late: Channel[h2.Note] = channel(10)
   c.inbox.send(h2.Open(ASK, false, late))
-  match late.receive_within(1000) ?? panic("left waiting") {
+  match late.receive_within(1000).value() ?? panic("left waiting") {
     Gone(_, unprocessed) -> assert_eq(unprocessed, true)
     _ -> panic("not refused")
   }
@@ -644,7 +644,7 @@ fn test_a_limit_on_streams_per_connection() -> ! {
 fn test_a_connection_lost_at_once() -> ! {
   let report: Channel[h2.Event] = channel(10)
   let inbox = h2.start(h2.Link(), h2.Options(report: report, generation: 3), none)
-  match report.receive_within(1000) {
+  match report.receive_within(1000).value() {
     some(e) -> {
       match e {
         Ended(g) -> assert_eq(g, 3)
@@ -674,7 +674,7 @@ fn wait_forever() {
 fn test_the_process_answering_a_stream_is_stopped() -> ! {
   let s = server_side(27626, h2.Options(server: true), true)?
   s.raw.write_bytes(frame(h2.HEADERS, h2.END_HEADERS, 1, request_block()))
-  s.arrivals.receive_within(1000) ?? panic("no request")
+  s.arrivals.receive_within(1000).value() ?? panic("no request")
   let answering = spawn wait_forever()
   s.inbox.send(h2.Owner(1, answering))
   // A window update of 0 on its stream: reset, and its owner stopped.
@@ -684,7 +684,7 @@ fn test_the_process_answering_a_stream_is_stopped() -> ! {
 
   // The client cancels before the owner is known: it's stopped when it is.
   s.raw.write_bytes(frame(h2.HEADERS, h2.END_HEADERS, 3, request_block()))
-  s.arrivals.receive_within(1000) ?? panic("no request")
+  s.arrivals.receive_within(1000).value() ?? panic("no request")
   s.raw.write_bytes(frame(h2.RST_STREAM, 0, 3, h2.be32(h2.CANCEL)))
   hear(s.raw, 200)
   let late = spawn wait_forever()
@@ -708,7 +708,7 @@ fn test_a_lost_connection_tells_every_stream() -> ! {
   hear(c.raw, 100)
   c.raw.close()
   assert_eq(next_note(open_one), "gone")
-  match waiting.receive_within(2000) ?? panic("left waiting") {
+  match waiting.receive_within(2000).value() ?? panic("left waiting") {
     Gone(_, unprocessed) -> assert_eq(unprocessed, true)
     _ -> panic("not gone")
   }

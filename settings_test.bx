@@ -455,7 +455,7 @@ fn test_serve_stops_on_term() -> ! {
   secure.close()
   // TERM, as from `kill`, Docker or a system shutdown: both stop.
   command.new("kill").args(["-TERM", "{os.pid()}"]).run()?
-  let got = "{done.receive_within(15000) ?? "nothing"} {done.receive_within(15000) ?? "nothing"}"
+  let got = "{done.receive_within(15000).value() ?? "nothing"} {done.receive_within(15000).value() ?? "nothing"}"
   assert_eq(got == "stopped 27748 stopped 27749" or got == "stopped 27749 stopped 27748", true)
 }
 
