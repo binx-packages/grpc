@@ -457,7 +457,7 @@ fn odd_accept(l: net.Listener, behave: fn(h2.Arrival)) {
       none -> return
     }
     let arrivals: Channel[h2.Arrival] = channel(10)
-    h2.start(h2.Link(plain: c), h2.Options(server: true), arrivals)
+    let _ = h2.start(h2.Link(plain: c), h2.Options(server: true), arrivals)
     spawn odd_answer(arrivals, behave)
   }
 }
@@ -524,7 +524,7 @@ fn goaway_first(l: net.Listener) {
   c.close()
   let c2 = l.accept() ?? panic("no second connection")
   let arrivals: Channel[h2.Arrival] = channel(10)
-  h2.start(h2.Link(plain: c2), h2.Options(server: true), arrivals)
+  let _ = h2.start(h2.Link(plain: c2), h2.Options(server: true), arrivals)
   let a = arrivals.receive() ?? panic("no call")
   a.inbox.send(h2.Reply(a.stream, [":status", "200", "content-type", "application/proto"], "again".to_bytes(), []))
   time.sleep(5000)

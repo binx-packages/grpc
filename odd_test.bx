@@ -28,7 +28,7 @@ fn odd_accept(l: net.Listener, behave: fn(h2.Arrival)) {
       none -> return
     }
     let arrivals: Channel[h2.Arrival] = channel(10)
-    h2.start(h2.Link(plain: c), h2.Options(server: true), arrivals)
+    let _ = h2.start(h2.Link(plain: c), h2.Options(server: true), arrivals)
     spawn odd_answer(arrivals, behave)
   }
 }
@@ -245,7 +245,7 @@ fn goaway_first(l: net.Listener) {
   // The second: a server that answers.
   let c2 = l.accept() ?? panic("no second connection")
   let arrivals: Channel[h2.Arrival] = channel(10)
-  h2.start(h2.Link(plain: c2), h2.Options(server: true), arrivals)
+  let _ = h2.start(h2.Link(plain: c2), h2.Options(server: true), arrivals)
   let a = arrivals.receive() ?? panic("no call")
   a.inbox.send(h2.Reply(a.stream, GRPC_HEAD, frame(0, 5, "again".to_bytes()), ["grpc-status", "0"]))
   time.sleep(5000)
@@ -274,7 +274,7 @@ fn one_at_a_time(l: net.Listener) {
       none -> return
     }
     let arrivals: Channel[h2.Arrival] = channel(10)
-    h2.start(h2.Link(plain: c), h2.Options(server: true, max_streams: 1), arrivals)
+    let _ = h2.start(h2.Link(plain: c), h2.Options(server: true, max_streams: 1), arrivals)
     spawn odd_answer(arrivals, fn(a: h2.Arrival) {
       a.inbox.send(h2.Head(a.stream, GRPC_HEAD, false))
       if a.fields.join(" ").contains("/Hold") {
@@ -294,7 +294,7 @@ fn test_a_stream_that_never_left_opens_elsewhere() -> ! {
   spawn one_at_a_time(l)
   let client = grpc.connect("localhost:27880")?
   let busy = client.stream("/a.B/Hold")?
-  busy.headers()
+  let _ = busy.headers()
   let waits = client.stream("/a.B/Next")?
   waits.close_send()?
   assert_eq((waits.receive()? ?? "ended".to_bytes()).to_string() ?? "", "ended")

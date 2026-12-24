@@ -254,10 +254,10 @@ fn client_side(port: Int, options: h2.Options, settings: Bytes) -> ClientSide! {
   l.close_listener()
   let inbox = h2.start(h2.Link(plain: conn), options, none)
   // The preface, its SETTINGS and WINDOW_UPDATE.
-  hear(raw, 200)
+  let _ = hear(raw, 200)
   raw.write_bytes(frame(h2.SETTINGS, 0, 0, settings))
   // Its acknowledgement: the settings apply from here.
-  hear(raw, 200)
+  let _ = hear(raw, 200)
   ClientSide(raw, inbox)
 }
 
@@ -381,7 +381,7 @@ fn test_a_server_without_a_place_for_new_streams() -> ! {
   let raw = net.connect("127.0.0.1", 27614)?
   let conn = l.accept() ?? panic("no connection")
   l.close_listener()
-  h2.start(h2.Link(plain: conn), h2.Options(server: true, max_streams: 1), none)
+  let _ = h2.start(h2.Link(plain: conn), h2.Options(server: true, max_streams: 1), none)
   raw.write_bytes(h2.PREFACE.to_bytes() + frame(h2.SETTINGS, 0, 0, "".to_bytes()) + frame(h2.HEADERS, h2.END_HEADERS, 1, request_block()))
   assert_eq(hear(raw, 500).reset(1), h2.REFUSED_STREAM)
   raw.close()
@@ -451,7 +451,7 @@ fn test_the_window_is_given_back_once_read() -> ! {
   let c = client_side(27617, h2.Options(), "".to_bytes())?
   let o = open(c, ASK, false)?
   c.raw.write_bytes(frame(h2.HEADERS, h2.END_HEADERS, o.id, answer_block()))
-  next_note(o)
+  let _ = next_note(o)
   // The owner read 300 KB on this stream: over a quarter of its 1 MB.
   c.inbox.send(h2.Took(o.id, 300000))
   let h = hear(c.raw, 300)
@@ -603,7 +603,7 @@ fn test_the_servers_goaway() -> ! {
   let second = open(c, ASK, false)?
   let third: Channel[h2.Note] = channel(10)
   c.inbox.send(h2.Open(ASK, false, third))
-  hear(c.raw, 100)
+  let _ = hear(c.raw, 100)
   // GOAWAY, last stream 1: the second and the waiting third never started.
   c.raw.write_bytes(frame(h2.GOAWAY, 0, 0, h2.be32(first.id) + h2.be32(h2.NO_ERROR)))
   assert_eq(next_note(second), "gone unprocessed")
@@ -715,10 +715,10 @@ fn test_the_process_answering_a_stream_is_stopped() -> ! {
   s.raw.write_bytes(frame(h2.HEADERS, h2.END_HEADERS, 3, request_block()))
   s.arrivals.receive_within(1000).value() ?? panic("no request")
   s.raw.write_bytes(frame(h2.RST_STREAM, 0, 3, h2.be32(h2.CANCEL)))
-  hear(s.raw, 200)
+  let _ = hear(s.raw, 200)
   let late = spawn wait_forever()
   s.inbox.send(h2.Owner(3, late))
-  hear(s.raw, 200)
+  let _ = hear(s.raw, 200)
   assert(process.ended(late), "stopped at once")
   // Closing twice is closing once.
   s.inbox.send(h2.Shut(false))
@@ -734,7 +734,7 @@ fn test_a_lost_connection_tells_every_stream() -> ! {
   let open_one = open(c, ASK, false)?
   let waiting: Channel[h2.Note] = channel(10)
   c.inbox.send(h2.Open(ASK, false, waiting))
-  hear(c.raw, 100)
+  let _ = hear(c.raw, 100)
   c.raw.close()
   assert_eq(next_note(open_one), "gone")
   match waiting.receive_within(2000).value() ?? panic("left waiting") {

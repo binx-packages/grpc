@@ -189,7 +189,7 @@ fn http1_only(l: tls.Listener) {
   while true {
     match l.accept() {
       some(c) -> {
-        c.read_within(2000)
+        let _ = c.read_within(2000)
         c.close()
       }
       none -> {}
