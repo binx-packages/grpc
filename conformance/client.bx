@@ -1,0 +1,341 @@
+/*
+  client.bx: the client under test for connectrpc/conformance.
+
+  The runner writes ClientCompatRequests on stdin (each behind its 4-byte
+  length); this makes each call with the grpc package, one at a time, and
+  writes a ClientCompatResponse for it on stdout.
+
+    ./run.sh client
+*/
+
+import fs
+import time
+import grpc
+import protobuf
+import any_pb
+import client_compat_pb
+import config_pb
+import empty_pb
+import service_pb
+import struct_pb
+
+// ================================================================ what a call saw
+
+type Seen {
+  headers: grpc.Metadata = grpc.Metadata()
+  trailers: grpc.Metadata = grpc.Metadata()
+  payloads: List[service_pb.ConformancePayload] = []
+  error: service_pb.Error_? = none
+  unsent: Int = 0
+}
+
+fn headers_of(m: grpc.Metadata) -> List[service_pb.Header] {
+  var out: List[service_pb.Header] = []
+  for n in m.names() {
+    out.push(service_pb.Header(name: n, value: m.all(n)))
+  }
+  out
+}
+
+// Every answer type of the service holds its payload in field 1.
+fn payload_of(b: Bytes) -> service_pb.ConformancePayload! {
+  let r = service_pb.decode_unary_response(b)?
+  r.payload ?? service_pb.ConformancePayload()
+}
+
+// A failure as the conformance protos describe it: code, message, details.
+fn error_of(e: Error) -> service_pb.Error_ {
+  var out = service_pb.Error_(code: config_pb.code_from_number(grpc.code_of(e)), message: e.message)
+  match grpc.details_of(e) {
+    some(status) -> {
+      let fields = protobuf.fields(status) catch {
+        return out
+      }
+      for f in fields {
+        if f.number == 3 and f.wire == protobuf.LENGTH {
+          match any_pb.decode_any(f.bytes()) {
+            ok(a) -> out.details.push(a)
+            err(_) -> {}
+          }
+        }
+      }
+    }
+    none -> {}
+  }
+  out
+}
+
+// ================================================================ making the call
+
+fn types() -> protobuf.Registry! {
+  protobuf.registry([any_pb.file_descriptor(), empty_pb.file_descriptor(), struct_pb.file_descriptor(),
+    config_pb.file_descriptor(), service_pb.file_descriptor()])
+}
+
+// The client the request asks for: protocol, HTTP version, codec, TLS.
+fn client_for(r: client_compat_pb.ClientCompatRequest) -> grpc.Client! {
+  var d = grpc.dial("{r.host}:{r.port}").registry(types()?)
+  if r.protocol.number() == 1 {
+    d = d.protocol(grpc.CONNECT)
+  } else if r.protocol.number() == 3 {
+    d = d.protocol(grpc.GRPC_WEB)
+  }
+  if r.http_version.number() == 1 {
+    d = d.http1()
+  }
+  if r.codec.number() == 2 {
+    d = d.json()
+  }
+  if r.compression.number() == 2 {
+    d = d.compress()
+  }
+  if r.message_receive_limit > 0 {
+    d = d.max_receive(r.message_receive_limit)
+  }
+  if r.server_tls_cert.len() > 0 {
+    let base = "/tmp/binx-conformance-client-{r.port}"
+    fs.write_bytes("{base}-ca.crt", r.server_tls_cert)?
+    d = d.secure().ca_file("{base}-ca.crt")
+    match r.client_tls_creds {
+      some(c) -> {
+        fs.write_bytes("{base}.crt", c.cert)?
+        fs.write_bytes("{base}.key", c.key)?
+        d = d.client_cert("{base}.crt", "{base}.key")
+      }
+      none -> {}
+    }
+  }
+  d.connect()
+}
+
+fn options(c: grpc.Client, r: client_compat_pb.ClientCompatRequest) -> grpc.Call {
+  var call = c.options()
+  for h in r.request_headers {
+    for v in h.value {
+      call = call.metadata(h.name.lower(), v)
+    }
+  }
+  match r.timeout_ms {
+    some(ms) -> call = call.timeout(ms)
+    none -> {}
+  }
+  if r.use_get_http_method {
+    call = call.http_get()
+  }
+  call
+}
+
+// Cancels after `ms`, from its own process.
+fn cancel_later(stop: grpc.Canceller, ms: Int) {
+  time.sleep(ms)
+  stop.cancel()
+}
+
+fn unary(call: grpc.Call, path: String, r: client_compat_pb.ClientCompatRequest) -> Seen {
+  var seen = Seen()
+  let message = if r.request_messages.len() > 0 { r.request_messages[0].value } else { "".to_bytes() }
+  let cancel = cancel_of(r)
+  let stop = grpc.canceller()
+  if cancel.kind == 1 {
+    stop.cancel()
+  } else if cancel.kind == 2 {
+    spawn cancel_later(stop, cancel.n)
+  }
+  match call.cancel_with(stop).call_full(path, message) {
+    ok(reply) -> {
+      seen.headers = reply.headers
+      seen.trailers = reply.trailers
+      match payload_of(reply.message) {
+        ok(p) -> seen.payloads.push(p)
+        err(e) -> seen.error = error_of(e)
+      }
+    }
+    err(e) -> {
+      seen.headers = grpc.headers_of(e)
+      seen.trailers = grpc.trailers_of(e)
+      seen.error = error_of(e)
+    }
+  }
+  seen
+}
+
+// The cancel the request asks for, as numbers: which, and its value.
+type Cancel {
+  // 0: none, 1: before close_send, 2: ms after close_send, 3: after this
+  // many responses.
+  kind: Int = 0
+  n: Int = 0
+}
+
+fn cancel_of(r: client_compat_pb.ClientCompatRequest) -> Cancel {
+  match r.cancel {
+    some(c) -> {
+      match c.cancel_timing {
+        some(t) -> {
+          match t {
+            ClientCompatRequestCancelCancelTimingBeforeCloseSend(_) -> Cancel(kind: 1)
+            ClientCompatRequestCancelCancelTimingAfterCloseSendMs(ms) -> Cancel(kind: 2, n: ms)
+            ClientCompatRequestCancelCancelTimingAfterNumResponses(n) -> Cancel(kind: 3, n: n)
+          }
+        }
+        none -> Cancel(kind: 1)
+      }
+    }
+    none -> Cancel()
+  }
+}
+
+// Reads answers until the end (or the cancel after so many).
+fn read_all(st: grpc.Stream, seen: Seen, cancel: Cancel) -> Seen {
+  var s = seen
+  while true {
+    if cancel.kind == 3 and s.payloads.len() >= cancel.n {
+      st.cancel()
+    }
+    match st.receive() {
+      ok(got) -> {
+        match got {
+          some(b) -> {
+            match payload_of(b) {
+              ok(p) -> s.payloads.push(p)
+              err(e) -> {
+                s.error = error_of(e)
+                return s
+              }
+            }
+          }
+          none -> return s
+        }
+      }
+      err(e) -> {
+        s.error = error_of(e)
+        return s
+      }
+    }
+  }
+}
+
+fn streaming(call: grpc.Call, path: String, r: client_compat_pb.ClientCompatRequest) -> Seen {
+  var seen = Seen()
+  let cancel = cancel_of(r)
+  let st = match call.stream(path) {
+    ok(x) -> x
+    err(e) -> {
+      seen.error = error_of(e)
+      seen.unsent = r.request_messages.len()
+      return seen
+    }
+  }
+  let full = r.stream_type.number() == 5
+  var sent = 0
+  for m in r.request_messages {
+    if r.request_delay_ms > 0 {
+      time.sleep(r.request_delay_ms)
+    }
+    let failed = match st.send(m.value) {
+      ok -> false
+      err(_) -> true
+    }
+    if failed {
+      break
+    }
+    sent += 1
+    // Full duplex: an answer for each request.
+    if full {
+      if cancel.kind == 3 and seen.payloads.len() >= cancel.n {
+        st.cancel()
+      }
+      match st.receive() {
+        ok(got) -> {
+          match got {
+            some(b) -> {
+              match payload_of(b) {
+                ok(p) -> seen.payloads.push(p)
+                err(_) -> {}
+              }
+            }
+            none -> {}
+          }
+        }
+        err(e) -> {
+          seen.error = error_of(e)
+          seen.unsent = r.request_messages.len() - sent
+          seen.headers = st.headers()
+          seen.trailers = st.trailers()
+          return seen
+        }
+      }
+    }
+  }
+  seen.unsent = r.request_messages.len() - sent
+  if cancel.kind == 1 {
+    st.cancel()
+  } else {
+    st.close_send() catch {}
+    if cancel.kind == 2 {
+      time.sleep(cancel.n)
+      st.cancel()
+    }
+  }
+  seen = read_all(st, seen, cancel)
+  seen.headers = st.headers()
+  seen.trailers = st.trailers()
+  seen
+}
+
+fn run_one(r: client_compat_pb.ClientCompatRequest) -> client_compat_pb.ClientCompatResponse {
+  let name = r.test_name
+  let failed_with = fn(text: String) -> client_compat_pb.ClientCompatResponse {
+    client_compat_pb.ClientCompatResponse(test_name: name, result: client_compat_pb.ClientCompatResponseResultError(client_compat_pb.ClientErrorResult(message: text)))
+  }
+  match r.raw_request {
+    some(_) -> return failed_with("raw requests aren't supported")
+    none -> {}
+  }
+  let c = match client_for(r) {
+    ok(x) -> x
+    err(e) -> return failed_with(e.message)
+  }
+  let path = "/{r.service ?? ""}/{r.method ?? ""}"
+  let call = options(c, r)
+  let seen = if r.stream_type.number() == 1 { unary(call, path, r) } else { streaming(call, path, r) }
+  c.close()
+  let result = client_compat_pb.ClientResponseResult(
+    response_headers: headers_of(seen.headers),
+    payloads: seen.payloads,
+    error: seen.error,
+    response_trailers: headers_of(seen.trailers),
+    num_unsent_requests: seen.unsent,
+  )
+  client_compat_pb.ClientCompatResponse(test_name: name, result: client_compat_pb.ClientCompatResponseResultResponse(result))
+}
+
+// ================================================================ the runner's side
+
+fn size_prefixed(b: Bytes) -> Bytes {
+  let n = b.len()
+  (Bytes.from_list([(n >> 24) & 255, (n >> 16) & 255, (n >> 8) & 255, n & 255]) ?? "".to_bytes()) + b
+}
+
+fn run() -> ! {
+  let stdin = fs.open("/dev/stdin")?
+  while true {
+    let head = stdin.read_block(4)? ?? "".to_bytes()
+    if head.len() < 4 {
+      return
+    }
+    let n = head.uint32_be(0)
+    let body = if n == 0 { "".to_bytes() } else { stdin.read_block(n)? ?? "".to_bytes() }
+    let r = client_compat_pb.decode_client_compat_request(body)?
+    let answer = run_one(r)
+    let out = fs.open_append("/dev/stdout")?
+    out.write_block(size_prefixed(answer.encode()))?
+    out.close()?
+  }
+}
+
+fn main() {
+  run() catch e {
+    print("conformance client: {e.message}")
+  }
+}

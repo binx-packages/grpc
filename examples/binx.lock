@@ -1,0 +1,10 @@
+{
+  "comment": "Written by binx: the exact version of every package. Commit it.",
+  "packages": {
+    "github.com/binx-packages/protobuf": {
+      "version": "main",
+      "commit": "d77e9d952aaa524178879d4fc2c535439c5a6d5b",
+      "sha256": "ca451a9a22430515178785fa7681fe092be9049defa40d516bb44feaf7506ac7"
+    }
+  }
+}

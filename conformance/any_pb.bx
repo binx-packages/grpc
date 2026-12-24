@@ -1,0 +1,65 @@
+/*
+  Written by `binx protoc` from google/protobuf/any.proto. Don't change it here: change the
+  .proto file, then run `binx protoc` again.
+*/
+
+import base64
+import protobuf
+
+// message google.protobuf.Any
+type Any {
+  type_url: String = ""
+  value: Bytes = "".to_bytes()
+  // Fields this .proto file doesn't know, kept to be written back.
+  unknown_fields: Bytes = "".to_bytes()
+
+  fn encode(self) -> Bytes {
+    var w = protobuf.writer()
+    if self.type_url != "" {
+      w.string(1, self.type_url)
+    }
+    if self.value.len() > 0 {
+      w.bytes(2, self.value)
+    }
+    w.raw(self.unknown_fields)
+    w.done()
+  }
+}
+
+fn decode_any(data: Bytes) -> Any! {
+  var m = Any()
+  for f in protobuf.fields(data) {
+    match f.number {
+      1 -> {
+        if f.wire == protobuf.LENGTH {
+          m.type_url = f.string()
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      2 -> {
+        if f.wire == protobuf.LENGTH {
+          m.value = f.bytes()
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      _ -> {
+        m.unknown_fields = m.unknown_fields + f.raw()
+      }
+    }
+  }
+  m
+}
+
+/*
+  google/protobuf/any.proto's descriptor (a serialized
+  google.protobuf.FileDescriptorProto), for gRPC reflection:
+  `grpc.server().reflection([file_descriptor()])`.
+*/
+fn file_descriptor() -> Bytes {
+  base64.decode(
+    "Chlnb29nbGUvcHJvdG9idWYvYW55LnByb3RvEg9nb29nbGUucHJvdG9idWYiNgoDQW55EhkKCHR5" +
+    "cGVfdXJsGAEgASgJUgd0eXBlVXJsEhQKBXZhbHVlGAIgASgMUgV2YWx1ZWIGcHJvdG8z"
+  ) ?? "".to_bytes()
+}

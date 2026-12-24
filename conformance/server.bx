@@ -1,0 +1,340 @@
+/*
+  server.bx: the server under test for connectrpc/conformance.
+
+  The runner writes one ServerCompatRequest (4-byte length, then the
+  message) on stdin; this answers with a ServerCompatResponse (the port)
+  on stdout, then serves ConformanceService until it is stopped. Every
+  protocol (Connect, gRPC, gRPC-Web) is on the same port.
+
+    ./run.sh server
+*/
+
+import fs
+import os
+import time
+import grpc
+import protobuf
+import any_pb
+import config_pb
+import empty_pb
+import server_compat_pb
+import service_pb
+import struct_pb
+
+let PREFIX = "type.googleapis.com/connectrpc.conformance.v1."
+
+// ================================================================ the service
+
+// The headers the call came with, as the conformance protos list them.
+fn headers_of(m: grpc.Metadata) -> List[service_pb.Header] {
+  var names: List[String] = []
+  for n in m.names() {
+    names.push(n)
+  }
+  var out: List[service_pb.Header] = []
+  for n in names {
+    out.push(service_pb.Header(name: n, value: m.all(n)))
+  }
+  out
+}
+
+// What the server saw of the call, echoed back.
+fn info(c: grpc.Context, requests: List[any_pb.Any]) -> service_pb.ConformancePayloadRequestInfo {
+  var i = service_pb.ConformancePayloadRequestInfo(request_headers: headers_of(c.metadata), requests: requests)
+  if c.deadline > 0 {
+    i.timeout_ms = c.left_ms()
+  }
+  if c.http_method == "GET" {
+    var q: List[service_pb.Header] = []
+    var at = 0
+    while at + 1 < c.query.len() {
+      q.push(service_pb.Header(name: c.query[at], value: [c.query[at + 1]]))
+      at += 2
+    }
+    i.connect_get_info = service_pb.ConformancePayloadConnectGetInfo(query_params: q)
+  }
+  i
+}
+
+fn any_of(name: String, b: Bytes) -> any_pb.Any {
+  any_pb.Any(type_url: PREFIX + name, value: b)
+}
+
+// The failure a response definition asks for, with what the server saw
+// as one more detail.
+fn failing(e: service_pb.Error_, seen: service_pb.ConformancePayloadRequestInfo?) -> ! {
+  var details = e.details
+  match seen {
+    some(i) -> details.push(any_of("ConformancePayload.RequestInfo", i.encode()))
+    none -> {}
+  }
+  var w = protobuf.writer()
+  w.int(1, e.code.number())
+  let text = e.message ?? ""
+  if text != "" {
+    w.string(2, text)
+  }
+  for d in details {
+    w.message(3, d.encode())
+  }
+  return Failed(text, grpc.code_with_details(e.code.number(), w.done()))
+}
+
+fn set_headers(c: grpc.Context, headers: List[service_pb.Header], trailers: List[service_pb.Header]) -> ! {
+  for h in headers {
+    for v in h.value {
+      c.set_header(h.name, v)?
+    }
+  }
+  for h in trailers {
+    for v in h.value {
+      c.set_trailer(h.name, v)?
+    }
+  }
+}
+
+fn stream_headers(st: grpc.ServerStream, headers: List[service_pb.Header], trailers: List[service_pb.Header]) -> ! {
+  for h in headers {
+    for v in h.value {
+      st.set_header(h.name, v)?
+    }
+  }
+  for h in trailers {
+    for v in h.value {
+      st.set_trailer(h.name, v)?
+    }
+  }
+}
+
+// A unary answer as its definition says, for one or more requests.
+fn unary_answer(c: grpc.Context, d: service_pb.UnaryResponseDefinition?, requests: List[any_pb.Any]) -> service_pb.ConformancePayload! {
+  let seen = info(c, requests)
+  let def = d ?? service_pb.UnaryResponseDefinition()
+  set_headers(c, def.response_headers, def.response_trailers)?
+  if def.response_delay_ms > 0 {
+    time.sleep(def.response_delay_ms)
+  }
+  match def.response {
+    some(r) -> {
+      match r {
+        UnaryResponseDefinitionResponseResponseData(data) -> return service_pb.ConformancePayload(data: data, request_info: seen)
+        UnaryResponseDefinitionResponseError(e) -> failing(e, seen)?
+      }
+    }
+    none -> {}
+  }
+  service_pb.ConformancePayload(request_info: seen)
+}
+
+fn unary(c: grpc.Context, r: service_pb.UnaryRequest) -> service_pb.UnaryResponse! {
+  let p = unary_answer(c, r.response_definition, [any_of("UnaryRequest", r.encode())])?
+  service_pb.UnaryResponse(payload: p)
+}
+
+fn idempotent_unary(c: grpc.Context, r: service_pb.IdempotentUnaryRequest) -> service_pb.IdempotentUnaryResponse! {
+  let p = unary_answer(c, r.response_definition, [any_of("IdempotentUnaryRequest", r.encode())])?
+  service_pb.IdempotentUnaryResponse(payload: p)
+}
+
+fn unimplemented(_c: grpc.Context, _r: service_pb.UnimplementedRequest) -> service_pb.UnimplementedResponse! {
+  return Failed("connectrpc.conformance.v1.ConformanceService.Unimplemented is not implemented", grpc.code(grpc.UNIMPLEMENTED))
+}
+
+fn server_stream(c: grpc.Context, r: service_pb.ServerStreamRequest, st: service_pb.ConformanceServiceServerStreamServerStream) -> ! {
+  let seen = info(c, [any_of("ServerStreamRequest", r.encode())])
+  let def = r.response_definition ?? service_pb.StreamResponseDefinition()
+  stream_headers(st.stream, def.response_headers, def.response_trailers)?
+  var sent = 0
+  for data in def.response_data {
+    if def.response_delay_ms > 0 {
+      time.sleep(def.response_delay_ms)
+    }
+    var p = service_pb.ConformancePayload(data: data)
+    if sent == 0 {
+      p.request_info = seen
+    }
+    st.send(service_pb.ServerStreamResponse(payload: p))?
+    sent += 1
+  }
+  match def.error {
+    some(e) -> {
+      var shown: service_pb.ConformancePayloadRequestInfo? = none
+      if sent == 0 {
+        shown = seen
+      }
+      failing(e, shown)?
+    }
+    none -> {}
+  }
+}
+
+fn client_stream(st: service_pb.ConformanceServiceClientStreamServerStream) -> service_pb.ClientStreamResponse! {
+  var requests: List[any_pb.Any] = []
+  var def: service_pb.UnaryResponseDefinition? = none
+  while true {
+    match st.receive()? {
+      some(m) -> {
+        if requests.len() == 0 {
+          def = m.response_definition
+        }
+        requests.push(any_of("ClientStreamRequest", m.encode()))
+      }
+      none -> break
+    }
+  }
+  let c = st.context()
+  let d = def ?? service_pb.UnaryResponseDefinition()
+  stream_headers(st.stream, d.response_headers, d.response_trailers)?
+  var no_headers = d
+  no_headers.response_headers = []
+  no_headers.response_trailers = []
+  let p = unary_answer(c, no_headers, requests)?
+  service_pb.ClientStreamResponse(payload: p)
+}
+
+fn bidi_stream(st: service_pb.ConformanceServiceBidiStreamServerStream) -> ! {
+  let c = st.context()
+  var requests: List[any_pb.Any] = []
+  var def = service_pb.StreamResponseDefinition()
+  var full = false
+  var sent = 0
+  var first = true
+  while true {
+    let got = st.receive()?
+    let m = match got {
+      some(x) -> x
+      none -> break
+    }
+    if first {
+      first = false
+      full = m.full_duplex
+      def = m.response_definition ?? service_pb.StreamResponseDefinition()
+      stream_headers(st.stream, def.response_headers, def.response_trailers)?
+    }
+    requests.push(any_of("BidiStreamRequest", m.encode()))
+    // Full duplex: one answer per request, and the end once they're out.
+    if full and sent >= def.response_data.len() {
+      break
+    }
+    if full {
+      if def.response_delay_ms > 0 {
+        time.sleep(def.response_delay_ms)
+      }
+      var seen = info(c, requests)
+      if sent > 0 {
+        seen = service_pb.ConformancePayloadRequestInfo(requests: requests)
+      }
+      let p = service_pb.ConformancePayload(data: def.response_data[sent], request_info: seen)
+      st.send(service_pb.BidiStreamResponse(payload: p))?
+      requests = []
+      sent += 1
+    }
+  }
+  while sent < def.response_data.len() {
+    if def.response_delay_ms > 0 {
+      time.sleep(def.response_delay_ms)
+    }
+    var p = service_pb.ConformancePayload(data: def.response_data[sent])
+    if not full and sent == 0 {
+      p.request_info = info(c, requests)
+    }
+    st.send(service_pb.BidiStreamResponse(payload: p))?
+    sent += 1
+  }
+  match def.error {
+    some(e) -> {
+      var shown: service_pb.ConformancePayloadRequestInfo? = none
+      if sent == 0 {
+        shown = info(c, requests)
+      }
+      failing(e, shown)?
+    }
+    none -> {}
+  }
+}
+
+// ================================================================ the runner's side
+
+// One size-delimited message from stdin.
+fn read_request(f: fs.File) -> Bytes! {
+  let head = f.read_block(4)? ?? "".to_bytes()
+  if head.len() < 4 {
+    return Invalid("no request on stdin")
+  }
+  let n = head.uint32_be(0)
+  if n == 0 {
+    return "".to_bytes()
+  }
+  f.read_block(n)? ?? "".to_bytes()
+}
+
+fn size_prefixed(b: Bytes) -> Bytes {
+  let n = b.len()
+  (Bytes.from_list([(n >> 24) & 255, (n >> 16) & 255, (n >> 8) & 255, n & 255]) ?? "".to_bytes()) + b
+}
+
+// The types, for JSON, and which methods have no side effects.
+fn types() -> protobuf.Registry! {
+  protobuf.registry([any_pb.file_descriptor(), empty_pb.file_descriptor(), struct_pb.file_descriptor(),
+    config_pb.file_descriptor(), service_pb.file_descriptor()])
+}
+
+// The server the runner asked for, started on `port`.
+fn start(req: server_compat_pb.ServerCompatRequest, port: Int) -> grpc.Running! {
+  var s = service_pb.add_conformance_service(grpc.server().registry(types()?), service_pb.ConformanceServiceServer(
+    unary: unary,
+    server_stream: server_stream,
+    client_stream: client_stream,
+    bidi_stream: bidi_stream,
+    unimplemented: unimplemented,
+    idempotent_unary: idempotent_unary,
+  ))
+  if req.message_receive_limit > 0 {
+    s = s.max_receive(req.message_receive_limit)
+  }
+  if not req.use_tls {
+    return s.start(port)
+  }
+  let creds = req.server_creds ?? config_pb.TLSCreds()
+  // Named by process: two servers may try the same port at once.
+  let base = "/tmp/binx-conformance-{os.pid()}"
+  fs.write_bytes("{base}.crt", creds.cert)?
+  fs.write_bytes("{base}.key", creds.key)?
+  if req.client_tls_cert.len() > 0 {
+    fs.write_bytes("{base}.ca", req.client_tls_cert)?
+    s = s.client_ca("{base}.ca")
+  }
+  s.start_tls(port, "{base}.crt", "{base}.key")
+}
+
+fn run() -> ! {
+  let stdin = fs.open("/dev/stdin")?
+  let req = server_compat_pb.decode_server_compat_request(read_request(stdin)?)?
+  // Each server the runner starts takes the next free port.
+  var port = 27600
+  while true {
+    let running = match start(req, port) {
+      ok(r) -> r
+      err(e) -> {
+        if port < 27700 and (e.message.contains("listen") or e.message.contains("in use")) {
+          port += 1
+          continue
+        }
+        return e
+      }
+    }
+    let cert = if req.use_tls { (req.server_creds ?? config_pb.TLSCreds()).cert } else { "".to_bytes() }
+    let out = fs.open_append("/dev/stdout")?
+    out.write_block(size_prefixed(server_compat_pb.ServerCompatResponse(host: "127.0.0.1", port: port, pem_cert: cert).encode()))?
+    out.close()?
+    running.stop_on_signal()
+    running.wait()
+    return
+  }
+}
+
+fn main() {
+  run() catch e {
+    print("conformance server: {e.message}")
+  }
+}

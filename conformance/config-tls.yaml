@@ -1,0 +1,23 @@
+# What BinX's grpc package supports, for connectrpc/conformance.
+features:
+  versions:
+  - HTTP_VERSION_1
+  - HTTP_VERSION_2
+  protocols:
+  - PROTOCOL_CONNECT
+  - PROTOCOL_GRPC
+  - PROTOCOL_GRPC_WEB
+  codecs:
+  - CODEC_PROTO
+  - CODEC_JSON
+  compressions:
+  - COMPRESSION_IDENTITY
+  - COMPRESSION_GZIP
+  supportsH2c: true
+  supportsTls: true
+  supportsTlsClientCerts: true
+  supportsTrailers: true
+  supportsHalfDuplexBidiOverHttp1: false
+  supportsConnectGet: true
+  supportsMessageReceiveLimit: true
+  supportsWebsocket: false

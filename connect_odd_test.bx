@@ -1,0 +1,477 @@
+/*
+  Servers that answer Connect and gRPC-Web badly, and how a client takes
+  it. Each is a fake HTTP/1.1 server answering each method with bytes
+  written by hand: an error page, a broken body, a missing end, a
+  connection closed in the middle.
+
+  Ports 27550 to 27589 (27590 and 27591 are the interop tests').
+*/
+
+import fs
+import grpc
+import gzip
+import h1
+import h2
+import net
+import protobuf
+import time
+
+// ================================================================ a fake server
+
+// The bytes after `at` up to a blank line, or none yet.
+fn head_end(b: Bytes) -> Int {
+  b.find("\r\n\r\n".to_bytes()) ?? -1
+}
+
+// Reads one request (head, then its body by content-length or chunks):
+// its path, and the bytes after it. "" when the connection ended.
+type Request {
+  path: String = ""
+  rest: Bytes
+}
+
+fn read_request(c: net.Conn, buf: Bytes) -> Request {
+  var b = buf
+  while head_end(b) < 0 {
+    match c.read_bytes_within(5000) {
+      ok(x) -> {
+        match x {
+          some(more) -> b = b + more
+          none -> return Request(rest: b)
+        }
+      }
+      err(_) -> return Request(rest: b)
+    }
+  }
+  let at = head_end(b)
+  let head = b.slice(0, at).to_string() ?? ""
+  let path = (head.split(" ")[1]).split("?")[0]
+  var body = b.slice(at + 4, b.len())
+  if head.lower().contains("transfer-encoding: chunked") {
+    while (body.find("0\r\n\r\n".to_bytes()) ?? -1) < 0 {
+      match c.read_bytes_within(5000) {
+        ok(x) -> body = body + (x ?? "".to_bytes())
+        err(_) -> return Request(rest: body)
+      }
+    }
+    let end = (body.find("0\r\n\r\n".to_bytes()) ?? 0) + 5
+    return Request(path: path, rest: body.slice(end, body.len()))
+  }
+  Request(path: path, rest: "".to_bytes())
+}
+
+// A server answering each path with its bytes; a path ending in "Close"
+// closes the connection after its answer.
+fn fake(port: Int, answers: Map[String, Bytes]) -> ! {
+  let l = net.listen(port) ?? panic("can't listen on {port}")
+  spawn fake_accept(l, answers)
+}
+
+fn fake_accept(l: net.Listener, answers: Map[String, Bytes]) {
+  while true {
+    match l.accept() {
+      some(c) -> spawn fake_conn(c, answers)
+      none -> return
+    }
+  }
+}
+
+fn fake_conn(c: net.Conn, answers: Map[String, Bytes]) {
+  var buf = "".to_bytes()
+  while true {
+    let r = read_request(c, buf)
+    if r.path == "" {
+      c.close()
+      return
+    }
+    buf = r.rest
+    c.write_bytes(answers[r.path] ?? "HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\n\r\n".to_bytes())
+    if r.path.ends_with("Close") {
+      c.close()
+      return
+    }
+    // Bytes no request asked for, a moment later.
+    if r.path.ends_with("Late") {
+      time.sleep(300)
+      c.write_bytes("junk".to_bytes())
+    }
+  }
+}
+
+fn frame(flag: Int, body: Bytes) -> Bytes {
+  let n = body.len()
+  (Bytes.from_list([flag, (n >> 24) & 255, (n >> 16) & 255, (n >> 8) & 255, n & 255]) ?? "".to_bytes()) + body
+}
+
+// An answer with a body of known length.
+fn answer(status: String, headers: String, body: Bytes) -> Bytes {
+  "HTTP/1.1 {status}\r\n{headers}content-length: {body.len()}\r\n\r\n".to_bytes() + body
+}
+
+fn chunked(status: String, headers: String, body: Bytes, trailers: String) -> Bytes {
+  "HTTP/1.1 {status}\r\n{headers}transfer-encoding: chunked\r\n\r\n{h1.hex_text(body.len())}\r\n".to_bytes() + body + "\r\n0\r\n{trailers}\r\n".to_bytes()
+}
+
+let PROTO = "content-type: application/proto\r\n"
+let WEB = "content-type: application/grpc-web+proto\r\n"
+let STREAM = "content-type: application/connect+proto\r\n"
+
+fn types() -> protobuf.Registry! {
+  protobuf.registry([fs.read_bytes("testdata/connect/shop.desc")?])
+}
+
+// How a call ended: "code message", or "ok <bytes>".
+fn ended(r: Bytes!) -> String {
+  match r {
+    ok(b) -> "ok {b.to_string() ?? b.hex()}"
+    err(e) -> "{grpc.code_of(e)} {e.message}"
+  }
+}
+
+// How a stream ended: its messages' count, then "code message".
+fn stream_ended(st: grpc.Stream!) -> String {
+  let s = match st {
+    ok(x) -> x
+    err(e) -> return "open: {e.message}"
+  }
+  s.close_send() catch {}
+  var n = 0
+  while true {
+    match s.receive() {
+      ok(x) -> {
+        match x {
+          some(_) -> n += 1
+          none -> return "{n} ok"
+        }
+      }
+      err(e) -> return "{n} {grpc.code_of(e)} {e.message}"
+    }
+  }
+}
+
+fn web_trailers(text: String) -> Bytes {
+  frame(128, text.to_bytes())
+}
+
+// ================================================================ Connect unary
+
+fn test_connect_unary_answers_that_break_the_rules() -> ! {
+  let big = gzip.compress("".to_bytes())
+  var huge: List[Int] = []
+  for _i in 0..70000 {
+    huge.push(65)
+  }
+  fake(27550, {
+    "/odd.v1.Odd/Denied": answer("401 Unauthorized", "", "".to_bytes()),
+    "/odd.v1.Odd/Gone": answer("404 Not Found", "content-type: application/json\r\n", "\{\"code\":\"not_found\",\"message\":\"gone\",\"details\":[\{\"type\":\"shop.v1.Got\",\"value\":\"aGk\"\}]\}".to_bytes()),
+    "/odd.v1.Odd/BrokenJson": answer("500 Internal Server Error", "content-type: application/json\r\n", "\{oops".to_bytes()),
+    "/odd.v1.Odd/NotAnError": answer("503 Service Unavailable", "content-type: application/json\r\n", "[1]".to_bytes()),
+    "/odd.v1.Odd/NotText": answer("503 Service Unavailable", "content-type: application/json\r\n", Bytes.from_list([255]) ?? "".to_bytes()),
+    "/odd.v1.Odd/BadGzip": answer("200 OK", PROTO + "content-encoding: gzip\r\n", "nope".to_bytes()),
+    "/odd.v1.Odd/Brotli": answer("200 OK", PROTO + "content-encoding: br\r\n", "x".to_bytes()),
+    "/odd.v1.Odd/Identity": answer("200 OK", PROTO + "content-encoding: identity\r\n", "fine".to_bytes()),
+    "/odd.v1.Odd/Zipped": answer("200 OK", PROTO + "content-encoding: gzip\r\n", big),
+    "/odd.v1.Odd/Html": answer("200 OK", "content-type: text/html\r\n", "<p>".to_bytes()),
+    "/odd.v1.Odd/TooBig": answer("200 OK", PROTO, "0123456789".to_bytes()),
+    "/odd.v1.Odd/Huge": answer("200 OK", PROTO, Bytes.from_list(huge) ?? "".to_bytes()),
+    "/odd.v1.Odd/Trailers": chunked("200 OK", PROTO + "trailer-x-early: 1\r\n", "ok".to_bytes(), "trailer-x-late: 2\r\n"),
+    "/shop.v1.Shop/Get": answer("200 OK", "content-type: application/json\r\n", "\{bad".to_bytes()),
+  })?
+  let api = grpc.dial("localhost:27550").protocol(grpc.CONNECT).http1().max_receive(8).connect()?
+  let nothing = "".to_bytes()
+  assert_eq(ended(api.call("/odd.v1.Odd/Denied", nothing)), "16 the server answered HTTP 401")
+  match api.call("/odd.v1.Odd/Gone", nothing) {
+    ok(_) -> panic("it answered")
+    err(e) -> {
+      assert_eq("{grpc.code_of(e)} {e.message}", "5 gone")
+      assert_eq((grpc.details_of(e) ?? nothing).len() > 0, true)
+    }
+  }
+  assert_eq(ended(api.call("/odd.v1.Odd/BrokenJson", nothing)), "2 the server answered HTTP 500")
+  assert_eq(ended(api.call("/odd.v1.Odd/NotAnError", nothing)), "14 the server answered HTTP 503")
+  assert_eq(ended(api.call("/odd.v1.Odd/NotText", nothing)), "14 the server answered HTTP 503")
+  assert_eq(ended(api.call("/odd.v1.Odd/BadGzip", nothing)).starts_with("13 an answer gzip can't read"), true)
+  assert_eq(ended(api.call("/odd.v1.Odd/Brotli", nothing)), "13 an answer compressed with br, which isn't supported (gzip is)")
+  assert_eq(ended(api.call("/odd.v1.Odd/Identity", nothing)), "ok fine")
+  assert_eq(ended(api.call("/odd.v1.Odd/Zipped", nothing)), "ok ")
+  assert_eq(ended(api.call("/odd.v1.Odd/Html", nothing)), "2 the server answered with content-type `text/html`, not application/proto")
+  assert_eq(ended(api.call("/odd.v1.Odd/TooBig", nothing)), "8 an answer of 10 bytes, over the 8 this client accepts")
+  assert_eq(ended(api.call("/odd.v1.Odd/Huge", nothing)), "8 the answer is over the 8 bytes this client accepts")
+  let reply = api.call_full("/odd.v1.Odd/Trailers", nothing)?
+  assert_eq("{reply.trailers.get("x-early") ?? ""} {reply.trailers.get("x-late") ?? ""}", "1 2")
+
+  // JSON that doesn't read as the answer's type.
+  let json = grpc.dial("localhost:27550").protocol(grpc.CONNECT).http1().registry(types()?).json().connect()?
+  assert_eq(ended(json.call("/shop.v1.Shop/Get", nothing)).starts_with("13 the answer can't be read"), true)
+  // A method the registry doesn't know can't be JSON.
+  assert_eq(ended(json.call("/odd.v1.Odd/Identity", nothing)), "3 JSON needs /odd.v1.Odd/Identity's types: the registry doesn't have it")
+  match json.stream("/odd.v1.Odd/Identity") {
+    ok(_) -> panic("a stream without types")
+    err(e) -> assert_eq(grpc.code_of(e), grpc.INVALID_ARGUMENT)
+  }
+  api.close()
+  json.close()
+}
+
+// ================================================================ gRPC-Web unary
+
+fn test_grpc_web_unary_answers_that_break_the_rules() -> ! {
+  fake(27551, {
+    "/odd.v1.Odd/Busy": answer("503 Service Unavailable", "", "".to_bytes()),
+    "/odd.v1.Odd/Html": answer("200 OK", "content-type: text/html\r\n", "".to_bytes()),
+    "/odd.v1.Odd/TrailersOnly": answer("200 OK", WEB + "grpc-status: 5\r\ngrpc-message: no%20shop\r\n", "".to_bytes()),
+    "/odd.v1.Odd/BadFlag": answer("200 OK", WEB, frame(4, "x".to_bytes())),
+    "/odd.v1.Odd/TooBig": answer("200 OK", WEB, frame(0, "0123456789".to_bytes())),
+    "/odd.v1.Odd/BadZip": answer("200 OK", WEB + "grpc-encoding: gzip\r\n", frame(129, "nope".to_bytes())),
+    "/odd.v1.Odd/NoTrailers": answer("200 OK", WEB, frame(0, "x".to_bytes())),
+    "/odd.v1.Odd/Two": answer("200 OK", WEB, frame(0, "a".to_bytes()) + frame(0, "b".to_bytes()) + web_trailers("grpc-status: 0\r\n")),
+    "/odd.v1.Odd/Fine": answer("200 OK", WEB, frame(0, "a".to_bytes()) + web_trailers("grpc-status: 0\r\n")),
+    "/shop.v1.Shop/Put": answer("200 OK", "content-type: application/grpc-web+json\r\n", frame(0, "\{bad".to_bytes()) + web_trailers("grpc-status: 0\r\n")),
+  })?
+  let api = grpc.dial("localhost:27551").protocol(grpc.GRPC_WEB).http1().max_receive(8).connect()?
+  let nothing = "".to_bytes()
+  assert_eq(ended(api.call("/odd.v1.Odd/Busy", nothing)), "14 the server answered HTTP 503, not gRPC-Web")
+  assert_eq(ended(api.call("/odd.v1.Odd/Html", nothing)), "2 the server answered with content-type `text/html`, not application/grpc-web+proto")
+  assert_eq(ended(api.call("/odd.v1.Odd/TrailersOnly", nothing)), "5 no shop")
+  assert_eq(ended(api.call("/odd.v1.Odd/BadFlag", nothing)), "13 a message with a broken flag")
+  assert_eq(ended(api.call("/odd.v1.Odd/TooBig", nothing)), "8 a message of 10 bytes, over the 8 this client accepts")
+  assert_eq(ended(api.call("/odd.v1.Odd/BadZip", nothing)).starts_with("13 a compressed message gzip can't read"), true)
+  assert_eq(ended(api.call("/odd.v1.Odd/NoTrailers", nothing)), "13 the server ended the call without its trailers")
+  assert_eq(ended(api.call("/odd.v1.Odd/Two", nothing)), "12 a unary call needs exactly one message back, and got 2")
+  assert_eq(ended(api.call("/odd.v1.Odd/Fine", nothing)), "ok a")
+  let json = grpc.dial("localhost:27551").protocol(grpc.GRPC_WEB).http1().registry(types()?).json().connect()?
+  assert_eq(ended(json.call("/shop.v1.Shop/Put", nothing)).starts_with("13 the answer can't be read"), true)
+  api.close()
+  json.close()
+}
+
+// ================================================================ streams
+
+fn test_stream_answers_that_break_the_rules() -> ! {
+  var zeros: List[Int] = []
+  for _i in 0..1000 {
+    zeros.push(0)
+  }
+  let packed = gzip.compress(Bytes.from_list(zeros) ?? "".to_bytes())
+  fake(27552, {
+    "/odd.v1.Odd/Busy": answer("503 Service Unavailable", "", "".to_bytes()),
+    "/odd.v1.Odd/Html": answer("200 OK", "content-type: text/html\r\n", "".to_bytes()),
+    "/odd.v1.Odd/Empty": answer("200 OK", STREAM, "".to_bytes()),
+    "/odd.v1.Odd/HttpTrailers": chunked("200 OK", STREAM, frame(0, "a".to_bytes()), "x-late: 1\r\n"),
+    "/odd.v1.Odd/NotJson": answer("200 OK", STREAM, frame(2, "\{x".to_bytes())),
+    "/odd.v1.Odd/NotObject": answer("200 OK", STREAM, frame(2, "[1]".to_bytes())),
+    "/odd.v1.Odd/NullError": answer("200 OK", STREAM, frame(0, "a".to_bytes()) + frame(2, "\{\"error\": null\}".to_bytes())),
+    "/odd.v1.Odd/BrokenError": answer("200 OK", STREAM, frame(2, "\{\"error\": 5\}".to_bytes())),
+    "/odd.v1.Odd/Grows": answer("200 OK", STREAM + "connect-content-encoding: gzip\r\n", frame(1, packed)),
+    "/shop.v1.Shop/Upload": answer("200 OK", STREAM, frame(0, "a".to_bytes()) + frame(0, "b".to_bytes()) + frame(2, "\{\}".to_bytes())),
+    "/shop.v1.Shop/Watch": answer("200 OK", "content-type: application/connect+json\r\n", frame(0, "\{bad".to_bytes()) + frame(2, "\{\}".to_bytes())),
+  })?
+  let api = grpc.dial("localhost:27552").protocol(grpc.CONNECT).http1().max_receive(100).connect()?
+  assert_eq(stream_ended(api.stream("/odd.v1.Odd/Busy")), "0 14 the server answered HTTP 503")
+  assert_eq(stream_ended(api.stream("/odd.v1.Odd/Html")), "0 2 the server answered with content-type `text/html`, not Connect's")
+  assert_eq(stream_ended(api.stream("/odd.v1.Odd/Empty")), "0 13 the server ended the stream without its end message")
+  assert_eq(stream_ended(api.stream("/odd.v1.Odd/HttpTrailers")), "1 13 the server ended the stream without its end message")
+  assert_eq(stream_ended(api.stream("/odd.v1.Odd/NotJson")), "0 13 the server's end of stream isn't JSON")
+  assert_eq(stream_ended(api.stream("/odd.v1.Odd/NotObject")), "0 13 the server's end of stream isn't a JSON object")
+  assert_eq(stream_ended(api.stream("/odd.v1.Odd/NullError")), "1 ok")
+  assert_eq(stream_ended(api.stream("/odd.v1.Odd/BrokenError")), "0 2 the server's end of stream has a broken error")
+  assert_eq(stream_ended(api.stream("/odd.v1.Odd/Grows")), "0 8 a message of 1000 bytes, over the 100 accepted")
+
+  // With the registry: Upload takes one answer; Watch's JSON must read.
+  let typed = grpc.dial("localhost:27552").protocol(grpc.CONNECT).http1().registry(types()?).connect()?
+  assert_eq(stream_ended(typed.stream("/shop.v1.Shop/Upload")), "0 12 a client-streaming call needs exactly one answer, and got more")
+  let json = grpc.dial("localhost:27552").protocol(grpc.CONNECT).http1().registry(types()?).json().connect()?
+  assert_eq(stream_ended(json.stream("/shop.v1.Shop/Watch")).starts_with("0 13 the answer can't be read"), true)
+
+  // gRPC-Web: trailers without a status, or a status in the headers.
+  fake(27553, {
+    "/odd.v1.Odd/NoStatus": answer("200 OK", WEB, web_trailers("x-a: 1\r\n")),
+    "/odd.v1.Odd/InHeaders": answer("200 OK", WEB + "grpc-status: 7\r\ngrpc-message: no\r\n", "".to_bytes()),
+    "/odd.v1.Odd/InHeadersChunked": "HTTP/1.1 200 OK\r\n{WEB}grpc-status: 9\r\ntransfer-encoding: chunked\r\n\r\n0\r\n\r\n".to_bytes(),
+    "/shop.v1.Shop/Upload": answer("200 OK", STREAM, frame(2, "\{\}".to_bytes())),
+  })?
+  let web = grpc.dial("localhost:27553").protocol(grpc.GRPC_WEB).http1().connect()?
+  assert_eq(stream_ended(web.stream("/odd.v1.Odd/NoStatus")), "0 13 the server ended the call without a grpc-status")
+  assert_eq(stream_ended(web.stream("/odd.v1.Odd/InHeaders")), "0 7 no")
+  assert_eq(stream_ended(web.stream("/odd.v1.Odd/InHeadersChunked")), "0 9 FAILED_PRECONDITION")
+  let none_back = grpc.dial("localhost:27553").protocol(grpc.CONNECT).http1().registry(types()?).connect()?
+  assert_eq(stream_ended(none_back.stream("/shop.v1.Shop/Upload")), "0 12 a client-streaming call needs exactly one answer, and got none")
+  api.close()
+  typed.close()
+  json.close()
+  web.close()
+  none_back.close()
+}
+
+// ================================================================ HTTP/1.1 answers
+
+fn test_http1_answers_that_break_the_rules() -> ! {
+  fake(27554, {
+    "/odd.v1.Odd/ToCloseClose": "HTTP/1.1 200 OK\r\n{PROTO}\r\nall of it".to_bytes(),
+    "/odd.v1.Odd/NotHttpClose": "SSH-2.0-OpenSSH\r\n\r\n".to_bytes(),
+    "/odd.v1.Odd/BadStatusClose": "HTTP/1.1 abc OK\r\n\r\n".to_bytes(),
+    "/odd.v1.Odd/BadLengthClose": "HTTP/1.1 200 OK\r\ncontent-length: x\r\n\r\n".to_bytes(),
+    "/odd.v1.Odd/Continue": "HTTP/1.1 100 Continue\r\n\r\n".to_bytes() + answer("200 OK", PROTO, "after".to_bytes()),
+    "/odd.v1.Odd/CutClose": "HTTP/1.1 200 OK\r\n{PROTO}content-length: 10\r\n\r\nabc".to_bytes(),
+    "/odd.v1.Odd/HeadCutClose": "HTTP/1.1 200".to_bytes(),
+    "/odd.v1.Odd/Junk": answer("200 OK", PROTO, "a".to_bytes()) + "junk".to_bytes(),
+    "/odd.v1.Odd/IdleClose": answer("200 OK", PROTO, "b".to_bytes()),
+    "/odd.v1.Odd/Late": answer("200 OK", PROTO, "e".to_bytes()),
+    "/odd.v1.Odd/SaysClose": answer("200 OK", PROTO + "connection: close\r\n", "c".to_bytes()),
+    "/odd.v1.Odd/Old": "HTTP/1.0 200 OK\r\n{PROTO}content-length: 1\r\n\r\nd".to_bytes(),
+    "/odd.v1.Odd/NoContent": "HTTP/1.1 204 No Content\r\n\r\n".to_bytes(),
+  })?
+  let api = grpc.dial("localhost:27554").protocol(grpc.CONNECT).http1().connect()?
+  let nothing = "".to_bytes()
+  assert_eq(ended(api.call("/odd.v1.Odd/ToCloseClose", nothing)), "ok all of it")
+  assert_eq(ended(api.call("/odd.v1.Odd/NotHttpClose", nothing)), "14 the server's answer isn't HTTP/1.1")
+  assert_eq(ended(api.call("/odd.v1.Odd/BadStatusClose", nothing)), "14 a broken status line")
+  assert_eq(ended(api.call("/odd.v1.Odd/BadLengthClose", nothing)), "14 a broken content-length: `x`")
+  assert_eq(ended(api.call("/odd.v1.Odd/Continue", nothing)), "ok after")
+  assert_eq(ended(api.call("/odd.v1.Odd/CutClose", nothing)), "14 the other side closed the connection")
+  assert_eq(ended(api.call("/odd.v1.Odd/HeadCutClose", nothing)), "14 the other side closed the connection")
+  // Something with no request, or a close, while idle: noticed, and the
+  // next call takes a new connection.
+  assert_eq(ended(api.call("/odd.v1.Odd/Junk", nothing)), "ok a")
+  time.sleep(1500)
+  assert_eq(ended(api.call("/odd.v1.Odd/IdleClose", nothing)), "ok b")
+  time.sleep(1500)
+  assert_eq(ended(api.call("/odd.v1.Odd/Late", nothing)), "ok e")
+  time.sleep(1500)
+  assert_eq(ended(api.call("/odd.v1.Odd/SaysClose", nothing)), "ok c")
+  assert_eq(ended(api.call("/odd.v1.Odd/Old", nothing)), "ok d")
+  assert_eq(ended(api.call("/odd.v1.Odd/NoContent", nothing)), "2 the server answered HTTP 204")
+
+  // A client closed: its calls fail at once. A pool of one connection.
+  api.close()
+  assert_eq(ended(api.call("/odd.v1.Odd/Old", nothing)), "1 this client was closed")
+  let few = grpc.dial("localhost:27554").protocol(grpc.CONNECT).http1().max_idle_connections(0).connect()?
+  assert_eq(ended(few.call("/odd.v1.Odd/Old", nothing)), "ok d")
+  few.close()
+}
+
+fn test_http1_clients_lose_their_server() -> ! {
+  let srv = grpc.server().unary("/odd.v1.Odd/Echo", fn(_c: grpc.Context, b: Bytes) -> Bytes! {
+    b
+  }).start(27555)?
+  let api = grpc.dial("localhost:27555").protocol(grpc.CONNECT).http1().connect()?
+  assert_eq(ended(api.call("/odd.v1.Odd/Echo", "hi".to_bytes())), "ok hi")
+  srv.stop_now()
+  time.sleep(1500)
+  assert_eq(ended(api.call("/odd.v1.Odd/Echo", "hi".to_bytes())).starts_with("14 "), true)
+  api.close()
+
+  // A connection that ended before a call came: the call can go elsewhere.
+  let l = net.listen(27556) ?? panic("can't listen")
+  let c = net.connect("localhost", 27556)?
+  let inbox = h1.start_client(h2.Link(plain: c), h1.Options())
+  let notes: Channel[h2.Note] = channel()
+  inbox.send(h2.Shut(true))
+  inbox.send(h2.Open([":method", "POST", ":path", "/x"], false, notes))
+  match notes.receive_within(2000).value() {
+    some(n) -> {
+      match n {
+        Gone(why, unprocessed) -> assert_eq("{why} {unprocessed}", "the connection closed true")
+        _ -> panic("not Gone")
+      }
+    }
+    none -> panic("nothing")
+  }
+  l.close_listener()
+}
+
+// ================================================================ over HTTP/2
+
+fn odd_server(port: Int, behave: fn(h2.Arrival)) -> ! {
+  let l = net.listen(port) ?? panic("can't listen on {port}")
+  spawn odd_accept(l, behave)
+}
+
+fn odd_accept(l: net.Listener, behave: fn(h2.Arrival)) {
+  while true {
+    let c = match l.accept() {
+      some(x) -> x
+      none -> return
+    }
+    let arrivals: Channel[h2.Arrival] = channel(10)
+    h2.start(h2.Link(plain: c), h2.Options(server: true), arrivals)
+    spawn odd_answer(arrivals, behave)
+  }
+}
+
+fn odd_answer(arrivals: Channel[h2.Arrival], behave: fn(h2.Arrival)) {
+  for a in arrivals {
+    behave(a)
+  }
+}
+
+// The path's last part says what to do.
+fn by_path(a: h2.Arrival) {
+  var path = ""
+  var i = 0
+  while i + 1 < a.fields.len() {
+    if a.fields[i] == ":path" {
+      path = a.fields[i + 1]
+    }
+    i += 2
+  }
+  if path.ends_with("/Refuse") {
+    a.inbox.send(h2.Cancel(a.stream, h2.REFUSED_STREAM))
+  } else if path.ends_with("/Cancel") {
+    a.inbox.send(h2.Cancel(a.stream, h2.CANCEL))
+  } else if path.ends_with("/Break") {
+    a.inbox.send(h2.Cancel(a.stream, h2.INTERNAL_ERROR))
+  } else {
+    a.inbox.send(h2.Reply(a.stream, [":status", "200", "content-type", "application/grpc+json"], frame(0, "\{bad".to_bytes()), ["grpc-status", "0"]))
+  }
+}
+
+fn test_http2_resets_and_codecs() -> ! {
+  odd_server(27557, by_path)?
+  let api = grpc.dial("localhost:27557").protocol(grpc.CONNECT).connect()?
+  let nothing = "".to_bytes()
+  assert_eq(ended(api.call("/odd.v1.Odd/Refuse", nothing)), "14 the server refused the call before starting it")
+  assert_eq(ended(api.call("/odd.v1.Odd/Cancel", nothing)), "1 the server cancelled the call")
+  assert_eq(ended(api.call("/odd.v1.Odd/Break", nothing)), "13 the server ended the call with HTTP/2 error 2")
+  let json = grpc.dial("localhost:27557").registry(types()?).json().connect()?
+  assert_eq(ended(json.call("/shop.v1.Shop/Get", nothing)).starts_with("13 the answer can't be read"), true)
+  api.close()
+  json.close()
+
+  // GOAWAY before the call started: sent again on a new connection.
+  let l = net.listen(27558) ?? panic("can't listen")
+  spawn goaway_first(l)
+  let again = grpc.dial("localhost:27558").protocol(grpc.CONNECT).connect()?
+  assert_eq(ended(again.call("/odd.v1.Odd/Get", nothing)), "ok again")
+  again.close()
+}
+
+fn goaway_first(l: net.Listener) {
+  let c = l.accept() ?? panic("no connection")
+  var got = "".to_bytes()
+  while not has_headers(got) {
+    got = got + (c.read_bytes() ?? panic("the client left"))
+  }
+  let settings = Bytes.from_list([0, 0, 0, 4, 0, 0, 0, 0, 0]) ?? "".to_bytes()
+  let goaway = Bytes.from_list([0, 0, 8, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]) ?? "".to_bytes()
+  c.write_bytes(settings + goaway)
+  let _ = c.read_bytes_within(5000) ?? none
+  c.close()
+  let c2 = l.accept() ?? panic("no second connection")
+  let arrivals: Channel[h2.Arrival] = channel(10)
+  h2.start(h2.Link(plain: c2), h2.Options(server: true), arrivals)
+  let a = arrivals.receive() ?? panic("no call")
+  a.inbox.send(h2.Reply(a.stream, [":status", "200", "content-type", "application/proto"], "again".to_bytes(), []))
+  time.sleep(5000)
+}
+
+fn has_headers(b: Bytes) -> Bool {
+  var at = 24
+  while at + 9 <= b.len() {
+    if b.byte(at + 3) == 1 {
+      return true
+    }
+    at += 9 + (b.byte(at) << 16 | b.byte(at + 1) << 8 | b.byte(at + 2))
+  }
+  false
+}

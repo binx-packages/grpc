@@ -1,0 +1,82 @@
+/*
+  The BinX side of the client benchmark: calls Shop.Put from `workers`
+  processes for `seconds`, and prints "calls/s p50_us p99_us", like the
+  Go load generator (see run.sh).
+
+    .bin/client <url port> <json|proto> <h1|h2> <workers> <seconds>
+*/
+
+import fs
+import grpc
+import os
+import protobuf
+import time
+
+fn ask() -> Bytes {
+  var w = protobuf.writer()
+  w.string(1, "Montreal")
+  w.int(2, 1437)
+  w.done()
+}
+
+// Calls until `end` (ns), then sends its latencies (µs).
+fn worker(api: grpc.Client, end: Int, out: Channel[List[Int]]) {
+  let msg = ask()
+  var mine: List[Int] = []
+  while true {
+    let start = time.now().ns
+    if start >= end {
+      break
+    }
+    api.call("/shop.v1.Shop/Put", msg) catch e {
+      print(e.message)
+      os.exit(1)
+    }
+    mine.push((time.now().ns - start) / 1000)
+  }
+  out.send(mine)
+}
+
+// Counts per microsecond, so the percentiles need no sort.
+fn percentile(counts: Map[Int, Int], total: Int, p: Int) -> Int {
+  let want = total * p / 100
+  var seen = 0
+  var us = 0
+  while true {
+    seen += counts[us] ?? 0
+    if seen > want {
+      return us
+    }
+    us += 1
+  }
+}
+
+fn main() -> ! {
+  let a = os.args()
+  let port = a[0]
+  let shop = protobuf.registry([fs.read_bytes("../testdata/connect/shop.desc")?])?
+  var d = grpc.dial("localhost:{port}").protocol(grpc.CONNECT).registry(shop)
+  if a[1] == "json" {
+    d = d.json()
+  }
+  let workers = a[3].to_int() ?? 16
+  if a[2] == "h1" {
+    d = d.http1().max_idle_connections(workers)
+  }
+  let api = d.connect()?
+  let seconds = a[4].to_int() ?? 10
+  let end = time.now().ns + seconds * 1000000000
+  let out: Channel[List[Int]] = channel(workers)
+  for _i in 0..workers {
+    spawn worker(api, end, out)
+  }
+  var counts: Map[Int, Int] = {}
+  var total = 0
+  for _i in 0..workers {
+    for us in out.receive() ?? [] {
+      counts[us] = (counts[us] ?? 0) + 1
+      total += 1
+    }
+  }
+  print("{total / seconds} {percentile(counts, total, 50)} {percentile(counts, total, 99)}")
+}

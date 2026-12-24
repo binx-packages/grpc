@@ -1,0 +1,510 @@
+/*
+  Connect and gRPC-Web, end to end: a BinX client calls a BinX server
+  with each protocol, over HTTP/1.1 and HTTP/2, with binary and JSON
+  messages, compressed or not. One server answers all three protocols on
+  its port, as connect-go does.
+
+  Ports 27500 to 27549.
+*/
+
+import fs
+import grpc
+import protobuf
+import time
+
+// ================================================================ the service
+
+let GET = "/shop.v1.Shop/Get"
+let PUT = "/shop.v1.Shop/Put"
+let WATCH = "/shop.v1.Shop/Watch"
+let UPLOAD = "/shop.v1.Shop/Upload"
+let CHAT = "/shop.v1.Shop/Chat"
+
+// testdata/connect/shop.proto's types (Google's protoc keeps Get's
+// NO_SIDE_EFFECTS).
+fn types() -> protobuf.Registry! {
+  protobuf.registry([fs.read_bytes("testdata/connect/shop.desc")?])
+}
+
+// A shop.v1.Ask.
+fn ask(city: String, cents: Int) -> Bytes {
+  var w = protobuf.writer()
+  w.string(1, city)
+  w.int(2, cents)
+  w.done()
+}
+
+// A shop.v1.Got, as "city cents seen,seen".
+type Got {
+  city: String = ""
+  cents: Int = 0
+  seen: List[String] = []
+}
+
+fn read_got(b: Bytes) -> Got! {
+  var g = Got()
+  for f in protobuf.fields(b)? {
+    match f.number {
+      1 -> g.city = f.string()
+      2 -> g.cents = f.int()
+      3 -> g.seen.push(f.string())
+      _ -> {}
+    }
+  }
+  g
+}
+
+fn got(city: String, cents: Int, seen: List[String]) -> Bytes {
+  var w = protobuf.writer()
+  w.string(1, city)
+  w.int(2, cents)
+  for s in seen {
+    w.string(3, s)
+  }
+  w.done()
+}
+
+fn protocol_name(p: Int) -> String {
+  if p == grpc.CONNECT { "connect" } else if p == grpc.GRPC_WEB { "grpc-web" } else { "grpc" }
+}
+
+// A failure with a detail: a shop.v1.Got naming the city.
+fn failing(city: String) -> ! {
+  var any = protobuf.writer()
+  any.string(1, "type.googleapis.com/shop.v1.Got")
+  any.bytes(2, got(city, 0, []))
+  var status = protobuf.writer()
+  status.int(1, grpc.NOT_FOUND)
+  status.string(2, "no shop in {city}")
+  status.message(3, any.done())
+  return NotFound("no shop in {city}", grpc.code_with_details(grpc.NOT_FOUND, status.done()))
+}
+
+// Get and Put: the ask back, with what the server saw.
+fn answer(c: grpc.Context, b: Bytes) -> Bytes! {
+  let a = read_got(b)?
+  if a.city == "nowhere" {
+    c.set_header("x-tried", "yes")?
+    c.set_trailer("x-after", "no")?
+    failing(a.city)?
+  }
+  if a.city == "quiet" {
+    c.set_trailer("x-why", "closed")?
+    failing(a.city)?
+  }
+  if a.city == "slow" {
+    time.sleep(3000)
+  }
+  c.set_header("x-city", a.city)?
+  c.set_trailer("x-total", "{a.cents * 2}")?
+  got(a.city, a.cents, [protocol_name(c.protocol), c.http_method])
+}
+
+// Watch: `cents` answers, then the end (or a failure for "nowhere").
+fn watch(st: grpc.ServerStream) -> ! {
+  let first = st.receive()? ?? "".to_bytes()
+  let a = read_got(first)?
+  st.set_header("x-city", a.city)?
+  st.set_trailer("x-count", "{a.cents}")?
+  for i in 0..a.cents {
+    st.send(got(a.city, i, [protocol_name(st.context.protocol)]))?
+  }
+  if a.city == "nowhere" {
+    failing(a.city)?
+  }
+}
+
+// Upload: the sum of the asks.
+fn upload(st: grpc.ServerStream) -> ! {
+  var sum = 0
+  var city = ""
+  while true {
+    match st.receive()? {
+      some(b) -> {
+        let a = read_got(b)?
+        sum += a.cents
+        city = a.city
+      }
+      none -> break
+    }
+  }
+  if city == "nowhere" {
+    failing(city)?
+  }
+  st.send(got(city, sum, []))?
+}
+
+// Chat: each ask back at once.
+fn chat(st: grpc.ServerStream) -> ! {
+  while true {
+    match st.receive()? {
+      some(b) -> st.send(b)?
+      none -> return
+    }
+  }
+}
+
+fn shop() -> grpc.Server! {
+  grpc.server().registry(types()?).unary(GET, answer).unary(PUT, answer).stream(WATCH, watch).stream(UPLOAD, upload).stream(CHAT, chat)
+}
+
+// A client speaking `protocol`, over HTTP/1.1 or 2, JSON or not, gzip or not.
+fn client(port: Int, protocol: Int, http1: Bool, json: Bool, zip: Bool) -> grpc.Client! {
+  var d = grpc.dial("localhost:{port}").protocol(protocol).registry(types()?)
+  if http1 {
+    d = d.http1()
+  }
+  if json {
+    d = d.json()
+  }
+  if zip {
+    d = d.compress()
+  }
+  d.connect()
+}
+
+// Every way to call: protocol, HTTP version, codec, compression.
+type Way {
+  protocol: Int
+  http1: Bool
+  json: Bool
+  zip: Bool
+
+  fn name(self) -> String {
+    "{protocol_name(self.protocol)} http1={self.http1} json={self.json} gzip={self.zip}"
+  }
+}
+
+fn ways() -> List[Way] {
+  var out: List[Way] = []
+  for p in [grpc.CONNECT, grpc.GRPC_WEB, grpc.GRPC] {
+    for h in [false, true] {
+      if p == grpc.GRPC and h {
+        continue
+      }
+      for j in [false, true] {
+        for z in [false, true] {
+          out.push(Way(protocol: p, http1: h, json: j, zip: z))
+        }
+      }
+    }
+  }
+  out
+}
+
+// ================================================================ calls
+
+fn test_unary_calls_every_way() -> ! {
+  let srv = shop()?.start(27500)?
+  for w in ways() {
+    let api = client(27500, w.protocol, w.http1, w.json, w.zip)?
+    let reply = api.call_full(PUT, ask("Montreal", 1250))?
+    let g = read_got(reply.message)?
+    assert_eq("{w.name()}: {g.city} {g.cents} {g.seen.join(",")}", "{w.name()}: Montreal 1250 {protocol_name(w.protocol)},POST")
+    assert_eq(reply.headers.get("x-city") ?? "", "Montreal")
+    assert_eq(reply.trailers.get("x-total") ?? "", "2500")
+    api.close()
+  }
+  srv.stop()
+}
+
+fn test_failures_keep_code_details_and_metadata_every_way() -> ! {
+  let srv = shop()?.start(27501)?
+  for w in ways() {
+    let api = client(27501, w.protocol, w.http1, w.json, w.zip)?
+    match api.call(PUT, ask("nowhere", 1)) {
+      ok(_) -> panic("{w.name()}: it answered")
+      err(e) -> {
+        assert_eq("{w.name()}: {grpc.code_of(e)} {e.message}", "{w.name()}: {grpc.NOT_FOUND} no shop in nowhere")
+        let status = grpc.details_of(e) ?? panic("{w.name()}: no details")
+        var any = "".to_bytes()
+        for f in protobuf.fields(status)? {
+          if f.number == 3 {
+            any = f.bytes()
+          }
+        }
+        var url = ""
+        for f in protobuf.fields(any)? {
+          if f.number == 1 {
+            url = f.string()
+          }
+        }
+        assert_eq(url, "type.googleapis.com/shop.v1.Got")
+        assert_eq("{w.name()} {grpc.headers_of(e).pairs.join(",")} {grpc.trailers_of(e).pairs.join(",")}", "{w.name()} x-tried,yes x-after,no")
+        assert_eq(grpc.trailers_of(e).get("x-after") ?? "", "no")
+      }
+    }
+    api.close()
+  }
+  srv.stop()
+}
+
+fn test_streams_every_way() -> ! {
+  let srv = shop()?.start(27502)?
+  for w in ways() {
+    let api = client(27502, w.protocol, w.http1, w.json, w.zip)?
+
+    // Server streaming: three answers, then the trailers.
+    let st = api.stream(WATCH)?
+    st.send(ask("Quebec", 3))?
+    st.close_send()?
+    var cents: List[String] = []
+    while true {
+      match st.receive()? {
+        some(b) -> cents.push("{read_got(b)?.cents}")
+        none -> break
+      }
+    }
+    assert_eq("{w.name()}: {cents.join(",")}", "{w.name()}: 0,1,2")
+    assert_eq(st.headers().get("x-city") ?? "", "Quebec")
+    assert_eq(st.trailers().get("x-count") ?? "", "3")
+
+    // Client streaming: the sum.
+    let up = api.stream(UPLOAD)?
+    up.send(ask("Laval", 500))?
+    up.send(ask("Laval", 725))?
+    up.close_send()?
+    let total = read_got(up.receive()? ?? panic("no answer"))?
+    assert_eq(total.cents, 1225)
+
+    // Bidirectional, but only over HTTP/2 (HTTP/1.1 is half duplex).
+    if not w.http1 {
+      let c = api.stream(CHAT)?
+      c.send(ask("Gatineau", 1))?
+      assert_eq(read_got(c.receive()? ?? panic("no echo"))?.city, "Gatineau")
+      c.send(ask("Sherbrooke", 2))?
+      assert_eq(read_got(c.receive()? ?? panic("no echo"))?.city, "Sherbrooke")
+      c.close_send()?
+      match c.receive()? {
+        some(_) -> panic("{w.name()}: one more echo")
+        none -> {}
+      }
+    }
+
+    // A stream that fails after its answers.
+    let bad = api.stream(WATCH)?
+    bad.send(ask("nowhere", 2))?
+    bad.close_send()?
+    var n = 0
+    while true {
+      match bad.receive() {
+        ok(x) -> {
+          match x {
+            some(_) -> n += 1
+            none -> panic("{w.name()}: it ended well")
+          }
+        }
+        err(e) -> {
+          assert_eq("{w.name()}: {n} {grpc.code_of(e)} {e.message}", "{w.name()}: 2 {grpc.NOT_FOUND} no shop in nowhere")
+          assert_eq((grpc.details_of(e) ?? "".to_bytes()).len() > 0, true)
+          break
+        }
+      }
+    }
+    // A client stream that fails before answering.
+    let none_up = api.stream(UPLOAD)?
+    none_up.send(ask("nowhere", 1))?
+    none_up.close_send()?
+    match none_up.receive() {
+      ok(_) -> panic("{w.name()}: it answered")
+      err(e) -> assert_eq(grpc.code_of(e), grpc.NOT_FOUND)
+    }
+    api.close()
+  }
+  srv.stop()
+}
+
+// ================================================================ GET, deadlines, cancel
+
+fn test_connect_get_from_the_client() -> ! {
+  let srv = shop()?.start(27503)?
+  // Get has no side effects: GET, with proto, JSON or gzip; Put stays POST.
+  for json in [false, true] {
+    for zip in [false, true] {
+      var d = grpc.dial("localhost:27503").protocol(grpc.CONNECT).registry(types()?).http_get()
+      if json {
+        d = d.json()
+      }
+      if zip {
+        d = d.compress()
+      }
+      let api = d.connect()?
+      assert_eq(read_got(api.call(GET, ask("Trois-Rivieres & co", 5))?)?.seen.join(","), "connect,GET")
+      assert_eq(read_got(api.call(PUT, ask("Trois-Rivieres & co", 5))?)?.seen.join(","), "connect,POST")
+      api.close()
+    }
+  }
+  // A URL too long goes as POST; a call can ask for GET itself.
+  let short = grpc.dial("localhost:27503").protocol(grpc.CONNECT).registry(types()?).http_get().max_get_url(20).connect()?
+  assert_eq(read_got(short.call(GET, ask("Trois-Rivieres & co", 5))?)?.seen.join(","), "connect,POST")
+  let bare = grpc.dial("localhost:27503").protocol(grpc.CONNECT).http_get().connect()?
+  assert_eq(read_got(bare.call(GET, ask("Trois-Rivieres & co", 5))?)?.seen.join(","), "connect,POST")
+  assert_eq(read_got(bare.options().http_get().call(GET, ask("Trois-Rivieres & co", 5))?)?.seen.join(","), "connect,GET")
+  // GET to a method with side effects: 405, UNKNOWN.
+  match bare.options().http_get().call(PUT, ask("Trois-Rivieres & co", 5)) {
+    ok(_) -> panic("a GET for Put")
+    err(e) -> assert_eq(grpc.code_of(e), grpc.UNKNOWN)
+  }
+  short.close()
+  bare.close()
+  srv.stop()
+}
+
+fn test_deadlines_and_cancels_every_protocol() -> ! {
+  let srv = shop()?.start(27504)?
+  for p in [grpc.CONNECT, grpc.GRPC_WEB] {
+    for h in [false, true] {
+      var d = grpc.dial("localhost:27504").protocol(p).registry(types()?)
+      if h {
+        d = d.http1()
+      }
+      let api = d.connect()?
+      let name = "{protocol_name(p)} http1={h}"
+      match api.timeout(200).call(PUT, ask("slow", 1)) {
+        ok(_) -> panic("{name}: it answered")
+        err(e) -> assert_eq("{name} {grpc.code_of(e)}", "{name} {grpc.DEADLINE_EXCEEDED}")
+      }
+      // Cancelled while waiting, before starting, and a stream too.
+      let stop = grpc.canceller()
+      spawn cancel_later(stop, 200)
+      match api.options().cancel_with(stop).call(PUT, ask("slow", 1)) {
+        ok(_) -> panic("{name}: it answered")
+        err(e) -> assert_eq("{name} {grpc.code_of(e)} {e.message}", "{name} {grpc.CANCELLED} the call was cancelled")
+      }
+      match api.options().cancel_with(stop).call(PUT, ask("Laval", 1)) {
+        ok(_) -> panic("{name}: it answered")
+        err(e) -> assert_eq(grpc.code_of(e), grpc.CANCELLED)
+      }
+      match api.options().cancel_with(stop).stream(WATCH) {
+        ok(_) -> panic("{name}: a cancelled stream opened")
+        err(e) -> assert_eq(grpc.code_of(e), grpc.CANCELLED)
+      }
+      // A stream cancelled once open.
+      let later = grpc.canceller()
+      let st = api.options().cancel_with(later).stream(WATCH)?
+      later.cancel()
+      match st.receive() {
+        ok(_) -> panic("{name}: a cancelled stream answered")
+        err(e) -> assert_eq(grpc.code_of(e), grpc.CANCELLED)
+      }
+      api.close()
+    }
+  }
+  srv.stop()
+}
+
+fn cancel_later(stop: grpc.Canceller, ms: Int) {
+  time.sleep(ms)
+  stop.cancel()
+}
+
+fn test_a_server_stream_takes_exactly_one_request() -> ! {
+  let srv = shop()?.start(27505)?
+  for p in [grpc.CONNECT, grpc.GRPC] {
+    let api = grpc.dial("localhost:27505").protocol(p).connect()?
+    let two = api.stream(WATCH)?
+    two.send(ask("Laval", 1))?
+    two.send(ask("Laval", 1))?
+    two.close_send()?
+    match two.receive() {
+      ok(_) -> panic("two requests taken")
+      err(e) -> assert_eq("{grpc.code_of(e)} {e.message}", "12 a server-streaming call takes exactly one request, and got more")
+    }
+    let zero = api.stream(WATCH)?
+    zero.close_send()?
+    match zero.receive() {
+      ok(_) -> panic("no request taken")
+      err(e) -> assert_eq("{grpc.code_of(e)} {e.message}", "12 a server-streaming call takes exactly one request, and got none")
+    }
+    api.close()
+  }
+  srv.stop()
+}
+
+// 4000 zeros compress to a few bytes, under a 64-byte limit.
+fn zeros() -> Bytes {
+  var z: List[Int] = []
+  for _i in 0..4000 {
+    z.push(0)
+  }
+  var w = protobuf.writer()
+  w.bytes(3, Bytes.from_list(z) ?? "".to_bytes())
+  w.done()
+}
+
+fn test_limits_count_messages_once_decompressed() -> ! {
+  let srv = shop()?.max_receive(64).start(27506)?
+  for p in [grpc.CONNECT, grpc.GRPC_WEB, grpc.GRPC] {
+    let api = grpc.dial("localhost:27506").protocol(p).compress().connect()?
+    match api.call(PUT, zeros()) {
+      ok(_) -> panic("{protocol_name(p)}: over the limit")
+      err(e) -> assert_eq("{protocol_name(p)} {grpc.code_of(e)}", "{protocol_name(p)} {grpc.RESOURCE_EXHAUSTED}")
+    }
+    let st = api.stream(UPLOAD)?
+    st.send(zeros()) catch {}
+    st.close_send() catch {}
+    match st.receive() {
+      ok(_) -> panic("{protocol_name(p)}: a stream over the limit")
+      err(e) -> assert_eq("{protocol_name(p)} {grpc.code_of(e)}", "{protocol_name(p)} {grpc.RESOURCE_EXHAUSTED}")
+    }
+    api.close()
+  }
+  srv.stop()
+}
+
+fn test_answers_json_cant_write() -> ! {
+  // The handler's bytes aren't a shop.v1.Got: JSON can't be written.
+  let srv = grpc.server().registry(types()?).unary(PUT, fn(_c: grpc.Context, _b: Bytes) -> Bytes! {
+    Bytes.from_list([255]) ?? "".to_bytes()
+  }).start(27507)?
+  let api = grpc.dial("localhost:27507").protocol(grpc.CONNECT).registry(types()?).json().connect()?
+  match api.call(PUT, ask("Laval", 1)) {
+    ok(_) -> panic("it answered")
+    err(e) -> assert_eq("{grpc.code_of(e)} {e.message.starts_with("the answer can't be written")}", "13 true")
+  }
+  api.close()
+  srv.stop()
+}
+
+fn test_servers_stop_with_http1_connections_open() -> ! {
+  let srv = shop()?.start(27508)?
+  let api = grpc.dial("localhost:27508").protocol(grpc.CONNECT).http1().connect()?
+  assert_eq(read_got(api.call(PUT, ask("Laval", 1))?)?.city, "Laval")
+  // One idle connection, one call in the middle: a graceful stop.
+  let out: Channel[String] = channel()
+  spawn slow_call(api, out)
+  time.sleep(300)
+  srv.stop()
+  assert_eq(out.receive() ?? "", "slow")
+  api.close()
+}
+
+fn slow_call(api: grpc.Client, out: Channel[String]) {
+  match api.call(PUT, ask("slow", 1)) {
+    ok(b) -> {
+      let g = read_got(b) catch {
+        Got()
+      }
+      out.send(g.city)
+    }
+    err(e) -> out.send(e.message)
+  }
+}
+
+fn test_grpc_cancels_and_trailers_on_failures() -> ! {
+  let srv = shop()?.start(27509)?
+  let api = grpc.dial("localhost:27509").connect()?
+  let stop = grpc.canceller()
+  spawn cancel_later(stop, 200)
+  match api.options().cancel_with(stop).call(PUT, ask("slow", 1)) {
+    ok(_) -> panic("it answered")
+    err(e) -> assert_eq("{grpc.code_of(e)} {e.message}", "1 the call was cancelled")
+  }
+  // A failure with trailers and no headers: one block, read as trailers.
+  match api.call(PUT, ask("quiet", 1)) {
+    ok(_) -> panic("it answered")
+    err(e) -> assert_eq(grpc.trailers_of(e).get("x-why") ?? "", "closed")
+  }
+  api.close()
+  srv.stop()
+}

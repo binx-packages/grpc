@@ -1,0 +1,70 @@
+/*
+  connect.bx: one server for Connect, gRPC and gRPC-Web, and a client of
+  each kind. shop.desc is testdata/connect/shop.proto, compiled by protoc
+  (`protoc --descriptor_set_out=shop.desc --include_imports shop.proto`).
+
+    binx run connect.bx
+*/
+
+import fs
+import grpc
+import protobuf
+
+// ================================================================ the server
+
+fn ask(city: String, cents: Int) -> Bytes {
+  var w = protobuf.writer()
+  w.string(1, city)
+  w.int(2, cents)
+  w.done()
+}
+
+fn city_of(b: Bytes) -> String! {
+  for f in protobuf.fields(b)? {
+    if f.number == 1 {
+      return f.string()
+    }
+  }
+  ""
+}
+
+// Shop.Get: a shop.v1.Got for the city asked, or NOT_FOUND.
+fn get(c: grpc.Context, b: Bytes) -> Bytes! {
+  let city = city_of(b)
+  if city == "Toronto" {
+    c.set_trailer("x-closest", "Montreal")?
+    return NotFound("no shop in {city}")
+  }
+  var w = protobuf.writer()
+  w.string(1, city)
+  w.int(2, 1437)
+  w.string(3, c.http_method)
+  w.done()
+}
+
+// ================================================================ the clients
+
+fn main() -> ! {
+  let types = protobuf.registry([fs.read_bytes("shop.desc")?])?
+  let srv = grpc.server().registry(types).unary("/shop.v1.Shop/Get", get).start(27600)?
+
+  // Connect over HTTP/1.1 with JSON, its GET for a method without side
+  // effects, then gRPC-Web, then gRPC: the same handler answers them all.
+  let json = grpc.dial("localhost:27600").protocol(grpc.CONNECT).http1().registry(types).json().http_get().connect()?
+  let web = grpc.dial("localhost:27600").protocol(grpc.GRPC_WEB).connect()?
+  let plain = grpc.dial("localhost:27600").connect()?
+  for api in [json, web, plain] {
+    let got = api.call("/shop.v1.Shop/Get", ask("Quebec", 1437))?
+    print(types.to_json("shop.v1.Got", got)?)
+  }
+
+  // A failure: its code, message and trailers.
+  json.call("/shop.v1.Shop/Get", ask("Toronto", 0)) catch e {
+    print("{grpc.code_of(e)} {e.message}, try {grpc.trailers_of(e).get("x-closest") ?? "?"}")
+  }
+
+  json.close()
+  web.close()
+  plain.close()
+  srv.stop()
+}

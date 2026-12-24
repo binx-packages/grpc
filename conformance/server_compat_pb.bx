@@ -1,0 +1,209 @@
+/*
+  Written by `binx protoc` from connectrpc/conformance/v1/server_compat.proto. Don't change it here: change the
+  .proto file, then run `binx protoc` again.
+*/
+
+import base64
+import protobuf
+import config_pb
+
+// message connectrpc.conformance.v1.ServerCompatRequest
+type ServerCompatRequest {
+  protocol: config_pb.Protocol = config_pb.ProtocolUnspecified
+  http_version: config_pb.HTTPVersion = config_pb.HTTPVersionHttpVersionUnspecified
+  use_tls: Bool = false
+  client_tls_cert: Bytes = "".to_bytes()
+  message_receive_limit: Int = 0
+  server_creds: config_pb.TLSCreds? = none
+  use_websocket: Bool = false
+  websocket_allowed_headers: List[String] = []
+  // Fields this .proto file doesn't know, kept to be written back.
+  unknown_fields: Bytes = "".to_bytes()
+
+  fn encode(self) -> Bytes {
+    var w = protobuf.writer()
+    if self.protocol.number() != 0 {
+      w.int(1, self.protocol.number())
+    }
+    if self.http_version.number() != 0 {
+      w.int(2, self.http_version.number())
+    }
+    if self.use_tls {
+      w.bool(4, self.use_tls)
+    }
+    if self.client_tls_cert.len() > 0 {
+      w.bytes(5, self.client_tls_cert)
+    }
+    if self.message_receive_limit != 0 {
+      w.int(6, self.message_receive_limit)
+    }
+    match self.server_creds {
+      some(x) -> {
+        w.message(7, x.encode())
+      }
+      none -> {}
+    }
+    for x in self.websocket_allowed_headers {
+      w.string(8, x)
+    }
+    if self.use_websocket {
+      w.bool(9, self.use_websocket)
+    }
+    w.raw(self.unknown_fields)
+    w.done()
+  }
+}
+
+fn decode_server_compat_request(data: Bytes) -> ServerCompatRequest! {
+  var m = ServerCompatRequest()
+  for f in protobuf.fields(data) {
+    match f.number {
+      1 -> {
+        if f.wire == protobuf.VARINT {
+          m.protocol = config_pb.protocol_from_number(f.int32())
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      2 -> {
+        if f.wire == protobuf.VARINT {
+          m.http_version = config_pb.h_t_t_p_version_from_number(f.int32())
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      4 -> {
+        if f.wire == protobuf.VARINT {
+          m.use_tls = f.bool()
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      5 -> {
+        if f.wire == protobuf.LENGTH {
+          m.client_tls_cert = f.bytes()
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      6 -> {
+        if f.wire == protobuf.VARINT {
+          m.message_receive_limit = f.uint32()
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      7 -> {
+        if f.wire == protobuf.LENGTH {
+          match m.server_creds {
+            some(prev) -> {
+              m.server_creds = config_pb.decode_t_l_s_creds(prev.encode() + f.bytes())
+            }
+            none -> {
+              m.server_creds = config_pb.decode_t_l_s_creds(f.bytes())
+            }
+          }
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      9 -> {
+        if f.wire == protobuf.VARINT {
+          m.use_websocket = f.bool()
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      8 -> {
+        if f.wire == protobuf.LENGTH {
+          m.websocket_allowed_headers.push(f.string())
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      _ -> {
+        m.unknown_fields = m.unknown_fields + f.raw()
+      }
+    }
+  }
+  m
+}
+
+// message connectrpc.conformance.v1.ServerCompatResponse
+type ServerCompatResponse {
+  host: String = ""
+  port: Int = 0
+  pem_cert: Bytes = "".to_bytes()
+  // Fields this .proto file doesn't know, kept to be written back.
+  unknown_fields: Bytes = "".to_bytes()
+
+  fn encode(self) -> Bytes {
+    var w = protobuf.writer()
+    if self.host != "" {
+      w.string(1, self.host)
+    }
+    if self.port != 0 {
+      w.int(2, self.port)
+    }
+    if self.pem_cert.len() > 0 {
+      w.bytes(3, self.pem_cert)
+    }
+    w.raw(self.unknown_fields)
+    w.done()
+  }
+}
+
+fn decode_server_compat_response(data: Bytes) -> ServerCompatResponse! {
+  var m = ServerCompatResponse()
+  for f in protobuf.fields(data) {
+    match f.number {
+      1 -> {
+        if f.wire == protobuf.LENGTH {
+          m.host = f.string()
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      2 -> {
+        if f.wire == protobuf.VARINT {
+          m.port = f.uint32()
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      3 -> {
+        if f.wire == protobuf.LENGTH {
+          m.pem_cert = f.bytes()
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      _ -> {
+        m.unknown_fields = m.unknown_fields + f.raw()
+      }
+    }
+  }
+  m
+}
+
+/*
+  connectrpc/conformance/v1/server_compat.proto's descriptor (a serialized
+  google.protobuf.FileDescriptorProto), for gRPC reflection:
+  `grpc.server().reflection([file_descriptor()])`.
+*/
+fn file_descriptor() -> Bytes {
+  base64.decode(
+    "Ci1jb25uZWN0cnBjL2NvbmZvcm1hbmNlL3YxL3NlcnZlcl9jb21wYXQucHJvdG8SGWNvbm5lY3Ry" +
+    "cGMuY29uZm9ybWFuY2UudjEaJmNvbm5lY3RycGMvY29uZm9ybWFuY2UvdjEvY29uZmlnLnByb3Rv" +
+    "Ir8DChNTZXJ2ZXJDb21wYXRSZXF1ZXN0Ej8KCHByb3RvY29sGAEgASgOMiMuY29ubmVjdHJwYy5j" +
+    "b25mb3JtYW5jZS52MS5Qcm90b2NvbFIIcHJvdG9jb2wSSQoMaHR0cF92ZXJzaW9uGAIgASgOMiYu" +
+    "Y29ubmVjdHJwYy5jb25mb3JtYW5jZS52MS5IVFRQVmVyc2lvblILaHR0cFZlcnNpb24SFwoHdXNl" +
+    "X3RscxgEIAEoCFIGdXNlVGxzEiYKD2NsaWVudF90bHNfY2VydBgFIAEoDFINY2xpZW50VGxzQ2Vy" +
+    "dBIyChVtZXNzYWdlX3JlY2VpdmVfbGltaXQYBiABKA1SE21lc3NhZ2VSZWNlaXZlTGltaXQSRgoM" +
+    "c2VydmVyX2NyZWRzGAcgASgLMiMuY29ubmVjdHJwYy5jb25mb3JtYW5jZS52MS5UTFNDcmVkc1IL" +
+    "c2VydmVyQ3JlZHMSIwoNdXNlX3dlYnNvY2tldBgJIAEoCFIMdXNlV2Vic29ja2V0EjoKGXdlYnNv" +
+    "Y2tldF9hbGxvd2VkX2hlYWRlcnMYCCADKAlSF3dlYnNvY2tldEFsbG93ZWRIZWFkZXJzIlkKFFNl" +
+    "cnZlckNvbXBhdFJlc3BvbnNlEhIKBGhvc3QYASABKAlSBGhvc3QSEgoEcG9ydBgCIAEoDVIEcG9y" +
+    "dBIZCghwZW1fY2VydBgDIAEoDFIHcGVtQ2VydGIGcHJvdG8z"
+  ) ?? "".to_bytes()
+}

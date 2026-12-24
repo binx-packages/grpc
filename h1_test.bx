@@ -1,0 +1,413 @@
+/*
+  HTTP/1.1 by hand: requests written byte by byte to a BinX server, as
+  curl, a browser or a broken client would send them, and the answers
+  read back as text. Connect's rules for unary calls and GET, gRPC-Web
+  over HTTP/1.1, and HTTP/1.1's own (chunks, 100-continue, keep-alive).
+
+  Ports 27520 to 27549.
+*/
+
+import base64
+import fs
+import grpc
+import h1
+import gzip
+import net
+import protobuf
+import time
+
+let PUT = "/shop.v1.Shop/Put"
+let GET = "/shop.v1.Shop/Get"
+
+fn types() -> protobuf.Registry! {
+  protobuf.registry([fs.read_bytes("testdata/connect/shop.desc")?])
+}
+
+fn ask(city: String, cents: Int) -> Bytes {
+  var w = protobuf.writer()
+  w.string(1, city)
+  w.int(2, cents)
+  w.done()
+}
+
+// Put and Get: the ask back, with how it came.
+fn echo(c: grpc.Context, b: Bytes) -> Bytes! {
+  var w = protobuf.writer()
+  for f in protobuf.fields(b)? {
+    if f.number == 1 {
+      w.string(1, f.string())
+    }
+  }
+  w.string(3, c.http_method)
+  var q: List[String] = []
+  var i = 0
+  while i + 1 < c.query.len() {
+    q.push("{c.query[i]}={c.query[i + 1]}")
+    i += 2
+  }
+  if q.len() > 0 {
+    w.string(3, q.join("&"))
+  }
+  c.set_trailer("x-done", "yes")?
+  w.done()
+}
+
+// Watch: two answers.
+fn watch(st: grpc.ServerStream) -> ! {
+  st.receive()?
+  st.send(ask("Montreal", 1))?
+  st.send(ask("Quebec", 2))?
+}
+
+fn server(port: Int) -> grpc.Running! {
+  grpc.server().registry(types()?).unary(PUT, echo).unary(GET, echo).stream("/shop.v1.Shop/Watch", watch).max_receive(64).start(port)
+}
+
+// ================================================================ by hand
+
+// Writes `request`, and reads the answer until the server closes (or
+// nothing more comes for `quiet` ms).
+fn http(port: Int, request: Bytes, quiet: Int) -> String {
+  let c = net.connect("localhost", port) ?? panic("can't connect")
+  c.write_bytes(request)
+  var got = "".to_bytes()
+  while true {
+    match c.read_bytes_within(quiet) {
+      ok(x) -> {
+        match x {
+          some(b) -> got = got + b
+          none -> break
+        }
+      }
+      err(_) -> break
+    }
+  }
+  c.close()
+  printable(got)
+}
+
+// Bytes as text, with `?` for the ones that aren't ASCII.
+fn printable(b: Bytes) -> String {
+  var out: List[Int] = []
+  for i in 0..b.len() {
+    out.push(if b.byte(i) < 128 { b.byte(i) } else { 63 })
+  }
+  (Bytes.from_list(out) ?? "".to_bytes()).to_string() ?? ""
+}
+
+// A POST with a body and a content type, closing after the answer.
+fn post(path: String, content_type: String, extra: String, body: Bytes) -> Bytes {
+  "POST {path} HTTP/1.1\r\nhost: localhost\r\ncontent-type: {content_type}\r\n{extra}content-length: {body.len()}\r\nconnection: close\r\n\r\n".to_bytes() + body
+}
+
+fn get(path: String, extra: String) -> Bytes {
+  "GET {path} HTTP/1.1\r\nhost: localhost\r\n{extra}connection: close\r\n\r\n".to_bytes()
+}
+
+// The status line's code.
+fn status(answer: String) -> String {
+  let parts = answer.split(" ")
+  if parts.len() < 2 { "none" } else { parts[1] }
+}
+
+// The answer's body (after its head).
+fn body(answer: String) -> String {
+  match answer.find("\r\n\r\n") {
+    some(i) -> answer.slice(i + 4, answer.len())
+    none -> ""
+  }
+}
+
+// ================================================================ Connect, by hand
+
+fn test_connect_unary_by_hand() -> ! {
+  let srv = server(27520)?
+  let json = http(27520, post(PUT, "application/json", "connect-protocol-version: 1\r\n", "\{\"city\": \"Montreal\"\}".to_bytes()), 2000)
+  assert_eq(status(json), "200")
+  assert_eq(json.contains("trailer-x-done: yes"), true)
+  assert_eq(body(json), "\{\"city\":\"Montreal\",\"seen\":[\"POST\"]\}")
+
+  // A charset other than utf-8 on JSON isn't read.
+  assert_eq(status(http(27520, post(PUT, "application/json; charset=latin1", "", "\{\}".to_bytes()), 2000)), "415")
+  assert_eq(status(http(27520, post(PUT, "application/json; charset=\"UTF-8\"", "", "\{\}".to_bytes()), 2000)), "200")
+
+  // Errors are JSON, with their HTTP status.
+  let broken = http(27520, post(PUT, "application/json", "", "\{\"city\": 5\}".to_bytes()), 2000)
+  assert_eq(status(broken), "400")
+  assert_eq(body(broken).starts_with("\{\"code\":\"invalid_argument\",\"message\":\"the request can't be read"), true)
+  assert_eq(status(http(27520, post(PUT, "application/proto", "connect-protocol-version: 2\r\n", ask("Laval", 1)), 2000)), "400")
+  assert_eq(status(http(27520, post(PUT, "application/proto", "connect-timeout-ms: soon\r\n", ask("Laval", 1)), 2000)), "400")
+  assert_eq(body(http(27520, post(PUT, "application/proto", "connect-timeout-ms: 0\r\n", ask("Laval", 1)), 2000)), "\{\"code\":\"deadline_exceeded\",\"message\":\"the deadline of 0 ms passed\"\}")
+  assert_eq(status(http(27520, post(PUT, "application/proto", "content-encoding: br\r\n", ask("Laval", 1)), 2000)), "501")
+  assert_eq(status(http(27520, post(PUT, "application/proto", "content-encoding: gzip\r\n", "not gzip".to_bytes()), 2000)), "400")
+  assert_eq(status(http(27520, post(PUT, "application/proto", "", ask("Montreal is a fine city in the province of Quebec, Canada, by the river", 1)), 2000)), "429")
+  let packed = gzip.compress(ask("Montreal is a fine city in the province of Quebec, Canada, by the river", 1))
+  assert_eq(status(http(27520, post(PUT, "application/proto", "content-encoding: gzip\r\n", packed), 2000)), "429")
+
+  // gzip both ways, when the client sends gzip and takes it.
+  let zipped = http(27520, post(PUT, "application/proto", "content-encoding: gzip\r\naccept-encoding: gzip\r\n", gzip.compress(ask("Laval", 1))), 2000)
+  assert_eq(zipped.contains("content-encoding: gzip"), true)
+
+  // No such method: 404, no body.
+  assert_eq(status(http(27520, post("/shop.v1.Shop/Nope", "application/proto", "", ask("Laval", 1)), 2000)), "404")
+  // A unary method as a stream, a stream as unary.
+  assert_eq(status(http(27520, post(PUT, "application/connect+proto", "", "".to_bytes()), 2000)), "415")
+  assert_eq(status(http(27520, post("/shop.v1.Shop/Watch", "application/proto", "", "".to_bytes()), 2000)), "415")
+  srv.stop()
+}
+
+fn test_connect_get_by_hand() -> ! {
+  let srv = server(27521)?
+  let message = base64.encode(ask("Quebec", 3)).replace("+", "-").replace("/", "_").replace("=", "")
+  let ok = http(27521, get("{GET}?connect=v1&encoding=proto&base64=1&message={message}", ""), 2000)
+  assert_eq(status(ok), "200")
+  assert_eq(ok.contains("GET"), true)
+  assert_eq(ok.contains("connect=v1&encoding=proto&base64=1&message="), true)
+
+  // JSON in the URL, percent-encoded, and gzip in base64.
+  let json = http(27521, get("{GET}?encoding=json&message=%7B%22city%22%3A%22L%C3%A9vis%22%7D", ""), 2000)
+  assert_eq(body(json).starts_with("\{\"city\":\"L??vis\",\"seen\":[\"GET\""), true)
+  let packed = base64.encode(gzip.compress(ask("Quebec", 3)))
+  assert_eq(status(http(27521, get("{GET}?encoding=proto&base64=1&compression=gzip&message={packed.replace("+", "%2B").replace("/", "%2F").replace("=", "%3D")}", ""), 2000)), "200")
+
+  // What GET can't do.
+  assert_eq(status(http(27521, get("{GET}?encoding=xml&message=x", ""), 2000)), "415")
+  assert_eq(status(http(27521, get("{GET}?connect=v2&encoding=proto&message=", ""), 2000)), "400")
+  assert_eq(status(http(27521, get("{GET}?encoding=proto&base64=1&message=***", ""), 2000)), "400")
+  // Put has side effects: POST only.
+  let put = http(27521, get("{PUT}?encoding=proto&message=", ""), 2000)
+  assert_eq(status(put), "405")
+  assert_eq(put.contains("allow: POST"), true)
+  // A GET without a query, and other methods.
+  assert_eq(status(http(27521, get(GET, ""), 2000)), "405")
+  assert_eq(status(http(27521, "DELETE {GET} HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n".to_bytes(), 2000)), "405")
+  // A key without a value, and an empty part.
+  assert_eq(status(http(27521, get("{GET}?encoding=proto&message&&x=1+2", ""), 2000)), "200")
+  srv.stop()
+}
+
+fn test_content_types_a_server_takes() -> ! {
+  let srv = server(27522)?
+  let plain = http(27522, post(PUT, "text/plain", "", "hi".to_bytes()), 2000)
+  assert_eq(status(plain), "415")
+  assert_eq(plain.contains("accept-post: application/grpc, application/grpc+proto, application/grpc-web"), true)
+  assert_eq(status(http(27522, post(PUT, "application/grpc-web+thrift", "", "".to_bytes()), 2000)), "415")
+  assert_eq(status(http(27522, post(PUT, "application/grpc+thrift", "", "".to_bytes()), 2000)), "415")
+  srv.stop()
+
+  // Without a registry, JSON isn't spoken, and every GET is allowed.
+  let bare = grpc.server().unary(PUT, echo).start(27523)?
+  assert_eq(status(http(27523, post(PUT, "application/json", "", "\{\}".to_bytes()), 2000)), "415")
+  assert_eq(status(http(27523, get("{PUT}?encoding=proto&message=", ""), 2000)), "200")
+  bare.stop()
+
+  // A server without Connect, or without gRPC-Web.
+  let only_grpc = grpc.server().registry(types()?).unary(PUT, echo).without_connect().without_grpc_web().start(27524)?
+  let no = http(27524, post(PUT, "application/proto", "", ask("Laval", 1)), 2000)
+  assert_eq(status(no), "415")
+  assert_eq(no.contains("application/proto"), false)
+  assert_eq(status(http(27524, post(PUT, "application/grpc-web+proto", "", "".to_bytes()), 2000)), "415")
+  assert_eq(http(27524, get("{PUT}?encoding=proto&message=", ""), 2000).contains("allow: POST\r\n"), true)
+  only_grpc.stop()
+
+  // Connect's header required.
+  let strict = grpc.server().unary(PUT, echo).require_connect_header().start(27525)?
+  assert_eq(status(http(27525, post(PUT, "application/proto", "", ask("Laval", 1)), 2000)), "400")
+  assert_eq(status(http(27525, post(PUT, "application/proto", "connect-protocol-version: 1\r\n", ask("Laval", 1)), 2000)), "200")
+  assert_eq(status(http(27525, get("{PUT}?encoding=proto&message=", ""), 2000)), "400")
+  assert_eq(status(http(27525, get("{PUT}?connect=v1&encoding=proto&message=", ""), 2000)), "200")
+  strict.stop()
+}
+
+// ================================================================ gRPC-Web and streams, by hand
+
+fn frame(flag: Int, body: Bytes) -> Bytes {
+  let n = body.len()
+  (Bytes.from_list([flag, (n >> 24) & 255, (n >> 16) & 255, (n >> 8) & 255, n & 255]) ?? "".to_bytes()) + body
+}
+
+fn test_grpc_web_and_connect_streams_by_hand() -> ! {
+  let srv = server(27526)?
+  // gRPC-Web: the message, then the trailers in the body (flag 128).
+  let web = http(27526, post(PUT, "application/grpc-web+proto", "", frame(0, ask("Laval", 1))), 2000)
+  assert_eq(status(web), "200")
+  assert_eq(web.contains("grpc-status:0\r\nx-done:yes\r\n") or web.contains("grpc-status: 0\r\nx-done: yes\r\n"), true)
+  // Two messages to a unary method.
+  assert_eq(http(27526, post(PUT, "application/grpc-web", "", frame(0, ask("a", 1)) + frame(0, ask("b", 1))), 2000).contains("grpc-status: 12"), true)
+
+  // A Connect stream over HTTP/1.1: chunks, and the end message (flag 2).
+  let st = http(27526, post("/shop.v1.Shop/Watch", "application/connect+proto", "", frame(0, ask("Laval", 1))), 2000)
+  assert_eq(st.contains("transfer-encoding: chunked"), true)
+  assert_eq(st.contains("Quebec"), true)
+  assert_eq(st.contains("\{\}"), true)
+  srv.stop()
+}
+
+// ================================================================ HTTP/1.1 itself
+
+fn test_http1_bodies_and_connections() -> ! {
+  let srv = server(27527)?
+  let one = ask("Laval", 1)
+
+  // A chunked body, with a chunk extension and trailers.
+  let chunked = (
+    "POST {PUT} HTTP/1.1\r\nhost: x\r\ncontent-type: application/proto\r\ntransfer-encoding: chunked\r\nconnection: close\r\n\r\n".to_bytes()
+    + "3;ext=1\r\n".to_bytes() + one.slice(0, 3) + "\r\n{one.len() - 3}\r\n".to_bytes() + one.slice(3, one.len()) + "\r\n0\r\nx-sum: 9\r\n\r\n".to_bytes()
+  )
+  assert_eq(status(http(27527, chunked, 2000)), "200")
+  // Without trailers.
+  let bare = (
+    "POST {PUT} HTTP/1.1\r\nhost: x\r\ncontent-type: application/proto\r\ntransfer-encoding: chunked\r\nconnection: close\r\n\r\n".to_bytes()
+    + "{one.len()}\r\n".to_bytes() + one + "\r\n0\r\n\r\n".to_bytes()
+  )
+  assert_eq(status(http(27527, bare, 2000)), "200")
+
+  // 100-continue, then the answer.
+  let cont = http(27527, post(PUT, "application/proto", "expect: 100-continue\r\n", one), 2000)
+  assert_eq(cont.starts_with("HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK"), true)
+
+  // Two requests on one connection: two answers, in order.
+  let keep = "POST {PUT} HTTP/1.1\r\nhost: x\r\ncontent-type: application/proto\r\ncontent-length: {one.len()}\r\n\r\n".to_bytes() + one
+  let two = http(27527, keep + post(PUT, "application/proto", "", ask("Gatineau", 2)), 2000)
+  assert_eq(two.contains("Laval"), true)
+  assert_eq(two.contains("Gatineau"), true)
+
+  // HTTP/1.0 closes after its answer, unless it asks to keep it.
+  let old = "POST {PUT} HTTP/1.0\r\ncontent-type: application/proto\r\ncontent-length: {one.len()}\r\n\r\n".to_bytes() + one
+  assert_eq(http(27527, old, 5000).contains("connection: close"), true)
+  srv.stop()
+}
+
+fn test_http1_requests_that_break_the_rules() -> ! {
+  let srv = grpc.server().unary(PUT, echo).http1_head_limits(1000, 200).http1_idle(300).start(27528)?
+  assert_eq(status(http(27528, "BREW /pot HTCPCP/1.0\r\n\r\n".to_bytes(), 2000)), "400")
+  assert_eq(status(http(27528, "POST / HTTP/1.1\r\nno colon here\r\n\r\n".to_bytes(), 2000)), "400")
+  assert_eq(status(http(27528, "POST / HTTP/1.1\r\n folded: x\r\n\r\n".to_bytes(), 2000)), "400")
+  assert_eq(status(http(27528, "POST {PUT} HTTP/1.1\r\ncontent-length: -5\r\n\r\n".to_bytes(), 2000)), "400")
+  assert_eq(status(http(27528, "POST {PUT} HTTP/1.1\r\ncontent-length: +5\r\n\r\n".to_bytes(), 2000)), "400")
+  let bytes = Bytes.from_list([80, 79, 83, 84, 32, 255, 32, 72, 84, 84, 80, 47, 49, 46, 49, 13, 10, 13, 10]) ?? "".to_bytes()
+  assert_eq(status(http(27528, bytes, 2000)), "400")
+  // A head over 200 bytes.
+  var long = "POST {PUT} HTTP/1.1\r\n"
+  for i in 0..20 {
+    long = long + "x-filler-{i}: montreal\r\n"
+  }
+  assert_eq(status(http(27528, (long + "\r\n").to_bytes(), 2000)), "431")
+  // A head that stops coming, a connection that says nothing: closed.
+  assert_eq(http(27528, "POST {PUT} HTTP/1.1\r\nhost".to_bytes(), 3000), "")
+  assert_eq(http(27528, "".to_bytes(), 3000), "")
+  // Broken chunks: the connection is closed, the call cancelled.
+  let head = "POST {PUT} HTTP/1.1\r\ncontent-type: application/proto\r\ntransfer-encoding: chunked\r\n\r\n"
+  assert_eq(http(27528, (head + "zz\r\n").to_bytes(), 2000), "")
+  assert_eq(http(27528, (head + "2\r\nabcd").to_bytes(), 2000), "")
+  var huge = head
+  for _i in 0..500 {
+    huge = huge + "0000000000"
+  }
+  assert_eq(http(27528, huge.to_bytes(), 2000), "")
+  assert_eq(http(27528, (head + "5\r\nab").to_bytes(), 2000), "")
+  assert_eq(http(27528, (head + "0\r\nx-a: 1\r\n").to_bytes(), 2000), "")
+  srv.stop()
+
+  // A server without HTTP/1.1 takes it for HTTP/2, and closes.
+  let only2 = grpc.server().unary(PUT, echo).without_http1().start(27529)?
+  assert_eq(http(27529, post(PUT, "application/proto", "", ask("Laval", 1)), 2000).starts_with("HTTP/1.1"), false)
+  only2.stop()
+}
+
+// ================================================================ in pieces
+
+// Writes `parts` with a pause between them, then reads like http.
+fn http_parts(port: Int, parts: List[Bytes], pause: Int, quiet: Int) -> String {
+  let c = net.connect("localhost", port) ?? panic("can't connect")
+  for p in parts {
+    c.write_bytes(p)
+    time.sleep(pause)
+  }
+  var got = "".to_bytes()
+  while true {
+    match c.read_bytes_within(quiet) {
+      ok(x) -> {
+        match x {
+          some(b) -> got = got + b
+          none -> break
+        }
+      }
+      err(_) -> break
+    }
+  }
+  c.close()
+  printable(got)
+}
+
+fn test_http1_in_pieces_and_in_bulk() -> ! {
+  // The answer (415) before the body: the body is still read, then closed.
+  let srv = server(27530)?
+  let head = "POST {PUT} HTTP/1.1\r\nhost: x\r\ncontent-type: text/plain\r\ncontent-length: 5\r\nconnection: close\r\n\r\n".to_bytes()
+  assert_eq(status(http_parts(27530, [head, "hello".to_bytes()], 300, 2000)), "415")
+
+  // A body over the 1 MB read ahead: the reader waits for the call.
+  var big: List[Int] = []
+  for _i in 0..1200000 {
+    big.push(97)
+  }
+  let bulk = grpc.server().unary(PUT, fn(_c: grpc.Context, b: Bytes) -> Bytes! {
+    "{b.len()}".to_bytes()
+  }).start(27531)?
+  let large = Bytes.from_list(big) ?? "".to_bytes()
+  assert_eq(body(http(27531, post(PUT, "application/proto", "", large), 5000)), "1200000")
+  bulk.stop()
+
+  // gRPC over HTTP/1.1 (curl --http1.1): trailers after a chunked body.
+  let grpc_h1 = http(27530, post("/shop.v1.Shop/Watch", "application/grpc", "te: trailers\r\n", frame(0, ask("Laval", 1))), 2000)
+  assert_eq(grpc_h1.contains("0\r\ngrpc-status: 0\r\n"), true)
+
+  // A Connect stream's errors are its end message, with HTTP 200.
+  let late = http(27530, post("/shop.v1.Shop/Watch", "application/connect+proto", "connect-timeout-ms: soon\r\n", frame(0, ask("Laval", 1))), 2000)
+  assert_eq(status(late), "200")
+  assert_eq(late.contains("invalid_argument"), true)
+  let bad_json = http(27530, post("/shop.v1.Shop/Watch", "application/connect+json", "", frame(0, "\{bad".to_bytes())), 2000)
+  assert_eq(bad_json.contains("the request can't be read"), true)
+
+  // A head over the limit that never ends: 431 all the same.
+  let small = grpc.server().unary(PUT, echo).http1_head_limits(2000, 100).start(27532)?
+  assert_eq(status(http_parts(27532, ["POST / HTTP/1.1\r\n".to_bytes(), "x-a: 0123456789012345678901234567890123456789\r\n".to_bytes(), "x-b: 0123456789012345678901234567890123456789\r\n".to_bytes(), "x-c: 0123456789012345678901234567890123456789\r\n".to_bytes()], 100, 2000)), "431")
+  small.stop()
+  srv.stop()
+
+  // A server stopping while a connection hasn't said anything yet.
+  let quiet = grpc.server().unary(PUT, echo).start(27533)?
+  let c = net.connect("localhost", 27533)?
+  time.sleep(200)
+  quiet.stop()
+  match c.read_bytes_within(2000)? {
+    some(_) -> panic("the server said something")
+    none -> {}
+  }
+  c.close()
+}
+
+fn test_methods_the_registry_doesnt_know() -> ! {
+  // A route the .proto files don't list: GET allowed, streams unchecked.
+  let srv = grpc.server().registry(types()?).unary("/shop.v1.Shop/Extra", echo).stream("/shop.v1.Shop/More", fn(st: grpc.ServerStream) -> ! {
+    st.receive()?
+    st.send(ask("Laval", 1))?
+  }).start(27534)?
+  assert_eq(status(http(27534, get("/shop.v1.Shop/Extra?encoding=proto&message=", ""), 2000)), "200")
+  let api = grpc.dial("localhost:27534").protocol(grpc.CONNECT).registry(types()?).http_get().connect()?
+  assert_eq(api.call("/shop.v1.Shop/Extra", ask("Laval", 1))?.len() > 0, true)
+  let st = api.stream("/shop.v1.Shop/More")?
+  st.send(ask("Laval", 1))?
+  st.close_send()?
+  assert_eq((st.receive()? ?? "".to_bytes()).len() > 0, true)
+  api.close()
+  srv.stop()
+}
+
+fn test_hex_numbers() -> ! {
+  assert_eq(h1.hex_number(""), -1)
+  assert_eq(h1.hex_number("1F"), 31)
+  assert_eq(h1.hex_number("1g"), -1)
+  assert_eq(h1.hex_number("10000000000000000"), -1)
+  assert_eq(h1.hex_text(4095), "fff")
+}

@@ -174,7 +174,7 @@ fn test_broken_unary_requests() -> ! {
   assert_eq(ask(27723, ASK, frame(2, 2, "hi".to_bytes()), false), "200 13 a message with a broken compression flag 0")
   // Its length says 100: over the 30 this server takes.
   assert_eq(ask(27723, ASK, frame(0, 100, "hi".to_bytes()), false), "200 8 a request of 100 bytes, over the 30 this server accepts 0")
-  assert_eq(ask(27723, ASK, frame(0, 1, "a".to_bytes()) + frame(0, 1, "b".to_bytes()), false), "200 13 a unary call takes exactly one message, and got 2 0")
+  assert_eq(ask(27723, ASK, frame(0, 1, "a".to_bytes()) + frame(0, 1, "b".to_bytes()), false), "200 12 a unary call takes exactly one message, and got 2 0")
   let gz = with(ASK, "grpc-encoding", "gzip")
   assert_eq(ask(27723, gz, frame(1, 4, "nope".to_bytes()), false).starts_with("200 13 a compressed message gzip can't read"), true)
   // gzip that reads, and trailers from the client: the answer comes.

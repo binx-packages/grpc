@@ -1,6 +1,6 @@
 # grpc
 
-[gRPC](https://grpc.io) for [BinX](https://github.com/binx-lang/compiler), written in BinX: clients and servers, unary and streaming calls, over HTTP/2 with or without TLS. It speaks to every other gRPC implementation; it's tested against Google's own Go client and server.
+[gRPC](https://grpc.io), [gRPC-Web](https://github.com/grpc/grpc/blob/master/doc/PROTOCOL-WEB.md) and [Connect](https://connectrpc.com) for [BinX](https://github.com/binx-lang/compiler), written in BinX: clients and servers, unary and streaming calls, over HTTP/2 and HTTP/1.1, with or without TLS, binary protobuf or JSON. One server answers all three protocols on one port, as connect-go does. It's tested against Google's own Go client and server, and passes every case of the [Connect conformance suite](#connect-conformance) as a client and as a server.
 
 ```sh
 binx add github.com/binx-packages/grpc
@@ -105,6 +105,89 @@ s.close_send()?
 let first = s.receive()?
 ```
 
+## Connect and gRPC-Web
+
+A server answers gRPC, gRPC-Web and Connect on the same port and with the same handlers, over HTTP/2 or HTTP/1.1 (it tells them apart by the request's first bytes and its content type). A client picks its protocol with `protocol(...)`. Give both the `.proto` files' types (`registry`) for JSON, and for Connect's GET to methods marked `option idempotency_level = NO_SIDE_EFFECTS`. [examples/connect.bx](examples/connect.bx), run with `binx run connect.bx`:
+
+```
+import fs
+import grpc
+import protobuf
+
+fn ask(city: String, cents: Int) -> Bytes {
+  var w = protobuf.writer()
+  w.string(1, city)
+  w.int(2, cents)
+  w.done()
+}
+
+fn city_of(b: Bytes) -> String! {
+  for f in protobuf.fields(b)? {
+    if f.number == 1 {
+      return f.string()
+    }
+  }
+  ""
+}
+
+// Shop.Get: a shop.v1.Got for the city asked, or NOT_FOUND.
+fn get(c: grpc.Context, b: Bytes) -> Bytes! {
+  let city = city_of(b)
+  if city == "Toronto" {
+    c.set_trailer("x-closest", "Montreal")?
+    return NotFound("no shop in {city}")
+  }
+  var w = protobuf.writer()
+  w.string(1, city)
+  w.int(2, 1437)
+  w.string(3, c.http_method)
+  w.done()
+}
+
+fn main() -> ! {
+  let types = protobuf.registry([fs.read_bytes("shop.desc")?])?
+  let srv = grpc.server().registry(types).unary("/shop.v1.Shop/Get", get).start(27600)?
+
+  // Connect over HTTP/1.1 with JSON, its GET for a method without side
+  // effects, then gRPC-Web, then gRPC: the same handler answers them all.
+  let json = grpc.dial("localhost:27600").protocol(grpc.CONNECT).http1().registry(types).json().http_get().connect()?
+  let web = grpc.dial("localhost:27600").protocol(grpc.GRPC_WEB).connect()?
+  let plain = grpc.dial("localhost:27600").connect()?
+  for api in [json, web, plain] {
+    let got = api.call("/shop.v1.Shop/Get", ask("Quebec", 1437))?
+    print(types.to_json("shop.v1.Got", got)?)
+  }
+
+  // A failure: its code, message and trailers.
+  json.call("/shop.v1.Shop/Get", ask("Toronto", 0)) catch e {
+    print("{grpc.code_of(e)} {e.message}, try {grpc.trailers_of(e).get("x-closest") ?? "?"}")
+  }
+
+  json.close()
+  web.close()
+  plain.close()
+  srv.stop()
+}
+```
+
+```
+{"city":"Quebec","cents":"1437","seen":["GET"]}
+{"city":"Quebec","cents":"1437","seen":["POST"]}
+{"city":"Quebec","cents":"1437","seen":["POST"]}
+5 no shop in Toronto, try Montreal
+```
+
+What each protocol carries, as their specs say:
+
+- **Connect**: unary calls as plain HTTP (`application/proto` or `application/json`, the message is the body, errors are JSON with the HTTP status Connect gives each code, metadata in headers, trailers as `trailer-` headers), GET with the message in the query (`?connect=v1&encoding=json&message=...`, base64 for binary and compressed ones), streams in envelopes ending with an end-of-stream message, `Connect-Protocol-Version`, `Connect-Timeout-Ms`, gzip (`Content-Encoding` for unary, `Connect-Content-Encoding` for streams), error details (`google.protobuf.Any`, base64 without padding).
+- **gRPC-Web**: gRPC's framing over HTTP/1.1 or 2, trailers as a last frame (flag 0x80), "trailers-only" answers in the headers.
+- **gRPC over HTTP/1.1**: the server answers it (a chunked body, then HTTP trailers, as `curl --http1.1` and some proxies speak it); the client speaks gRPC over HTTP/2 only (`http1()` with `GRPC` is refused at `connect()`): over HTTP/1.1, use gRPC-Web or Connect.
+- **Streams over HTTP/1.1**: server and client streaming work; full-duplex bidirectional streaming needs HTTP/2, as with every Connect implementation.
+
+A call can be cancelled from another process: `let stop = grpc.canceller()`, then `client.options().cancel_with(stop).call(...)` (or `.stream(...)`), and `stop.cancel()` ends it with CANCELLED; the server sees the call end. One canceller can stop many calls. A failure's metadata stays readable: `grpc.headers_of(e)`, `grpc.trailers_of(e)` and `grpc.details_of(e)`.
+
+Which methods have no side effects comes from the `.proto` file: `option idempotency_level = NO_SIDE_EFFECTS;` in the method, and the registry of its `file_descriptor()`. For a method whose file can't change: `registry.idempotency("/shop.v1.Shop/Get", protobuf.NO_SIDE_EFFECTS)`.
+
 ## Contents
 
 **Client** (`grpc.dial(target)` then settings, then `.connect()`):
@@ -121,6 +204,11 @@ let first = s.receive()?
 | `connect_timeout(ms)`, `max_receive(bytes)`, `max_send(bytes)`, `compress()`, `user_agent(text)` | |
 | `max_calls_per_connection(n)` | A new connection after `n` calls, so calls spread again over the servers behind one address |
 | `intercept(f)`, `intercept_stream(f)` | Code around every call: tokens, logging, tracing |
+| `protocol(p)` | `grpc.GRPC` (the default), `grpc.GRPC_WEB` or `grpc.CONNECT` |
+| `http1()`, `max_idle_connections(n)` | HTTP/1.1 instead of HTTP/2 (Connect and gRPC-Web): a pool of connections, one call at a time on each, keeping at most `n` idle (64) |
+| `registry(r)`, `json()` | The `.proto` files' types (`protobuf.registry`); with `json()`, messages travel as proto3 JSON (`application/json`, `+json`) while your code still sends and gets binary protobuf |
+| `http_get()`, `max_get_url(bytes)` | Connect: unary calls to methods without side effects go as GET (cacheable); a URL longer than `bytes` (no limit by default) goes as POST. `client.options().http_get()` asks it for one call |
+| `compress_min(bytes)` | With `compress()`: smaller messages go uncompressed (0) |
 | `grpc.dial_all(targets)`, `pick_first()` | Several servers: calls take turns over those that are up (round robin), or use the first that answers |
 
 A lost connection is made again for the next call, waiting longer between failed attempts (1 s, then 1.6 times more, up to 2 minutes, as Go does). A call the server never started (its connection was closing, the server refused it) is sent again on another connection, as gRPC's transparent retry says.
@@ -135,11 +223,16 @@ A lost connection is made again for the next call, waiting longer between failed
 | `reflection(descriptors)` | Server reflection (v1 and v1alpha), so grpcurl, Postman and Evans list and call the methods |
 | `max_streams(n)`, `max_receive(bytes)`, `max_send(bytes)`, `compress()` | |
 | `keepalive(every_ms, timeout_ms)`, `max_idle(ms)`, `max_age(ms)`, `grace_period(ms)` | Connection lifetimes, as Go's keepalive.ServerParameters |
-| `intercept(f)`, `intercept_stream(f)` | Code around every call; `Context.with(name, value)` passes values on |
+| `intercept(f)`, `intercept_stream(f)` | Code around every call; `Context.with(name, value)` passes values on. The same interceptors run for gRPC, gRPC-Web and Connect |
+| `registry(r)` | The types: clients may then send JSON, and Connect's GET is refused (405) for methods with side effects |
+| `without_connect()`, `without_grpc_web()`, `without_http1()` | Turn a protocol off (its requests get 415), or HTTP/1.1 (the port then speaks HTTP/2 only) |
+| `require_connect_header()` | Connect requests must send `Connect-Protocol-Version: 1` (GET: `connect=v1`), as connect-go's `WithRequireConnectProtocolHeader` |
+| `compress_min(bytes)` | With `compress()`: smaller answers go uncompressed (0) |
+| `http1_idle(ms)`, `http1_head_limits(ms, bytes)` | HTTP/1.1: how long a kept-alive connection waits for its next request (2 minutes); how long a request's head may take (30 s) and how big it may be (64 KB: 431 beyond) |
 
 `serve` stops gracefully on TERM or INT: no new calls, the ones under way finish (within the grace period). `Running.stop()` does the same from code; `stop_now()` doesn't wait.
 
-A handler gets a `Context`: the method, the client's metadata, its deadline (`left_ms()`), the TLS client's name (`peer`), and `set_header` / `set_trailer` for a unary answer. A streaming handler's `ServerStream` has `receive`, `send`, `set_header`, `send_headers` and `set_trailer`. A handler still running at the client's deadline is stopped, and the client gets DEADLINE_EXCEEDED.
+A handler gets a `Context`: the method, the protocol (`protocol`, `http_method`, and a Connect GET's `query`), the client's metadata, its deadline (`left_ms()`), the TLS client's name (`peer`), and `set_header` / `set_trailer` for a unary answer. A streaming handler's `ServerStream` has `receive`, `send`, `set_header`, `send_headers` and `set_trailer`. A handler still running at the client's deadline is stopped, and the client gets DEADLINE_EXCEEDED.
 
 ## Compared with Go and Rust
 
@@ -160,6 +253,72 @@ A handler gets a `Context`: the method, the client's metadata, its deadline (`le
 
 The last two rows are for service meshes and Google Cloud internals; open an issue if you need one.
 
+## Compared with connect-go and connect-es
+
+| | grpc (BinX) | [connect-go](https://github.com/connectrpc/connect-go) | [connect-es](https://github.com/connectrpc/connect-es) |
+|---|---|---|---|
+| Connect, gRPC and gRPC-Web servers, one handler for all three | ✅ | ✅ | ✅ (Node.js, Fastify, Express, Next.js) |
+| Clients for all three, picked per client | ✅ | ✅ | ✅ (gRPC: Node.js only) |
+| HTTP/1.1 and HTTP/2 (h2c and TLS) on one port | ✅ | ✅ (net/http) | ✅ (Node.js) |
+| Binary protobuf and proto3 JSON | ✅ | ✅ | ✅ |
+| Connect GET for side-effect-free methods, URL size limit | ✅ | ✅ | ✅ |
+| Deadlines (`Connect-Timeout-Ms`, `grpc-timeout`), cancellation | ✅ | ✅ | ✅ |
+| Headers, trailers, error details, errors' metadata | ✅ | ✅ | ✅ |
+| gzip, a minimum size to compress | ✅ | ✅ | ✅ |
+| Interceptors, shared by every protocol | ✅ | ✅ | ✅ |
+| Message size limits, require the Connect header | ✅ | ✅ | ✅ |
+| Server, client and bidirectional streams | ✅ (bidi over HTTP/2) | ✅ (bidi over HTTP/2) | ✅ (bidi over HTTP/2; none in browsers) |
+| Compression other than gzip | not included | add-ons (brotli, zstd) | add-ons |
+| Generated typed Connect clients | the same `binx protoc` code, any protocol | protoc-gen-connect-go | protoc-gen-es |
+| Conformance suite | every case passes ([below](#connect-conformance)) | ✅ | ✅ |
+
+## Benchmarks
+
+Unary Connect calls with a small message, against [connect-go](https://github.com/connectrpc/connect-go) 1.21.1 (Go 1.26), 16 callers at once, on an Apple M1 (8 cores) with the caller and the server on the same computer. Calls per second, with the 99th percentile latency in parentheses: the median of three rounds. The computer was doing other work too, so read differences under 10% as a tie.
+
+"Tuned" BinX is built with `--unchecked --no-preempt`; tuned Go has `GOGC=400` and 64 KB HTTP/2 frames.
+
+**Servers**, called by connect-go's client:
+
+| Server | proto, HTTP/1.1 | JSON, HTTP/1.1 | proto, HTTP/2 | JSON, HTTP/2 | Memory |
+|---|---|---|---|---|---|
+| BinX, default | 45,005 (1.1 ms) | 39,468 (1.2 ms) | 34,177 (1.3 ms) | 31,970 (1.2 ms) | 11 MB |
+| BinX, tuned | 45,924 (0.9 ms) | 39,790 (1.4 ms) | 35,540 (1.1 ms) | 31,657 (1.2 ms) | 11 MB |
+| connect-go, default | 34,434 (1.8 ms) | 32,297 (1.9 ms) | 21,019 (1.6 ms) | 19,618 (1.8 ms) | 43 MB |
+| connect-go, tuned | 35,132 (1.8 ms) | 30,582 (2.3 ms) | 21,603 (1.5 ms) | 19,514 (1.9 ms) | 76 MB |
+
+**Clients**, calling a connect-go server:
+
+| Client | proto, HTTP/1.1 | JSON, HTTP/1.1 | proto, HTTP/2 | JSON, HTTP/2 | Memory |
+|---|---|---|---|---|---|
+| BinX, default | 39,639 (1.3 ms) | 35,927 (1.4 ms) | 22,947 (1.3 ms) | 22,533 (1.3 ms) | 14 MB |
+| BinX, tuned | 40,511 (1.3 ms) | 35,618 (1.6 ms) | 23,653 (1.3 ms) | 22,442 (1.3 ms) | 13 MB |
+| connect-go | 34,320 (1.9 ms) | 34,436 (1.7 ms) | 21,370 (1.5 ms) | 20,020 (1.7 ms) | 23 MB |
+
+**Clients**, calling a BinX server:
+
+| Client | proto, HTTP/1.1 | JSON, HTTP/1.1 | proto, HTTP/2 | JSON, HTTP/2 | Memory |
+|---|---|---|---|---|---|
+| BinX, default | 55,584 (0.5 ms) | 44,890 (0.8 ms) | 41,735 (0.5 ms) | 38,217 (0.6 ms) | 12 MB |
+| BinX, tuned | 56,510 (0.5 ms) | 44,881 (0.7 ms) | 41,398 (0.7 ms) | 38,634 (0.6 ms) | 12 MB |
+| connect-go | 45,104 (1.0 ms) | 41,277 (1.1 ms) | 43,816 (0.9 ms) | 42,073 (0.9 ms) | 22 MB |
+
+- The BinX server answers more calls than connect-go's in every column, in about a quarter of the memory. Its memory stays flat under load.
+- The BinX client is ahead of connect-go's over HTTP/1.1, and over HTTP/2 against a Go server. Against the faster BinX server, over HTTP/2, connect-go's client is 5% (proto) and 9% (JSON) ahead: all 16 callers share one connection there, and each call waits for hand-overs between processes.
+
+`bench/run.sh` runs them all (it needs Go).
+
+## Connect conformance
+
+`conformance/run.sh` runs [connectrpc/conformance](https://github.com/connectrpc/conformance) v1.0.8, the suite every Connect implementation is checked with, against BinX: as a server (its reference client calls `conformance/server.bx`) and as a client (`conformance/client.bx` calls its reference servers), over HTTP/1.1 and HTTP/2, with Connect, gRPC and gRPC-Web, proto and JSON, gzip or not, every kind of stream, errors, deadlines, cancellation, metadata, GET and message size limits. Results, on macOS:
+
+| BinX as | Without TLS (`config.yaml`) | With TLS and client certificates (`config-tls.yaml`) |
+|---|---|---|
+| Server | 2018 of 2018 cases pass | 3876 of 3876 |
+| Client | 2639 of 2639 | 4822 of 4822 |
+
+The configurations leave out what the package doesn't do: bidirectional streams over HTTP/1.1 (no implementation does them) and the suite's "half-duplex bidi" over HTTP/1.1, compression other than gzip, and Connect over WebSockets.
+
 ## Tested against Google's gRPC
 
 `interop/run.sh` runs gRPC's official interoperability tests both ways: Google's Go test client against a BinX server (14 cases), and a BinX client against Google's Go test server (16 cases), including large messages, every kind of streaming, cancelling, deadlines, status messages with any characters, and custom metadata. It needs Go; CI runs it on every change.
@@ -170,7 +329,7 @@ The last two rows are for service meshes and Google Cloud internals; open an iss
 ./test.sh
 ```
 
-Every line of `grpc.bx`, `h2.bx` (HTTP/2) and `hpack.bx` (HTTP/2's header compression) runs in the tests: 100% coverage is required. They include RFC 7541's examples byte for byte, raw HTTP/2 peers that break every rule on purpose, servers and clients that answer gRPC badly, TLS, and a server stopped by TERM. `testdata/tls` holds test certificates only ([what they are](testdata/tls/README.md)); `testdata/make.sh` remakes the reflection descriptors with Google's protoc.
+Every line of `grpc.bx`, `h1.bx` (HTTP/1.1), `h2.bx` (HTTP/2) and `hpack.bx` (HTTP/2's header compression) runs in the tests: 100% coverage is required. The Connect and gRPC-Web tests call every way there is (protocol, HTTP version, codec, compression), send HTTP/1.1 requests written by hand, and answer the client with fake servers that break the rules (cut bodies, broken JSON, wrong statuses, missing end messages). They include RFC 7541's examples byte for byte, raw HTTP/2 peers that break every rule on purpose, servers and clients that answer gRPC badly, TLS, and a server stopped by TERM. `testdata/tls` holds test certificates only ([what they are](testdata/tls/README.md)); `testdata/make.sh` remakes the reflection descriptors with Google's protoc.
 
 ## License
 

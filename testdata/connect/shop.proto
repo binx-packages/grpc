@@ -1,0 +1,27 @@
+// The service the Connect and gRPC-Web tests call: one method of each
+// kind, and Get without side effects (Connect may send it as GET).
+syntax = "proto3";
+
+package shop.v1;
+
+message Ask {
+  string city = 1;
+  int64 cents = 2;
+  bytes blob = 3;
+}
+
+message Got {
+  string city = 1;
+  int64 cents = 2;
+  repeated string seen = 3;
+}
+
+service Shop {
+  rpc Get(Ask) returns (Got) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  rpc Put(Ask) returns (Got);
+  rpc Watch(Ask) returns (stream Got);
+  rpc Upload(stream Ask) returns (Got);
+  rpc Chat(stream Ask) returns (stream Got);
+}

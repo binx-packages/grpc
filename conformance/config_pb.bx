@@ -1,0 +1,765 @@
+/*
+  Written by `binx protoc` from connectrpc/conformance/v1/config.proto. Don't change it here: change the
+  .proto file, then run `binx protoc` again.
+*/
+
+import base64
+import protobuf
+
+// enum connectrpc.conformance.v1.HTTPVersion
+enum HTTPVersion {
+  HTTPVersionHttpVersionUnspecified
+  HTTPVersionHttpVersion1
+  HTTPVersionHttpVersion2
+  HTTPVersionHttpVersion3
+  // A number this .proto file doesn't list (a newer one may).
+  HTTPVersionUnlisted(number: Int)
+
+  fn number(self) -> Int {
+    match self {
+      HTTPVersionHttpVersionUnspecified -> 0
+      HTTPVersionHttpVersion1 -> 1
+      HTTPVersionHttpVersion2 -> 2
+      HTTPVersionHttpVersion3 -> 3
+      HTTPVersionUnlisted(n) -> n
+    }
+  }
+}
+
+fn h_t_t_p_version_from_number(n: Int) -> HTTPVersion {
+  match n {
+    0 -> HTTPVersionHttpVersionUnspecified
+    1 -> HTTPVersionHttpVersion1
+    2 -> HTTPVersionHttpVersion2
+    3 -> HTTPVersionHttpVersion3
+    _ -> HTTPVersionUnlisted(n)
+  }
+}
+
+// enum connectrpc.conformance.v1.Protocol
+enum Protocol {
+  ProtocolUnspecified
+  ProtocolConnect
+  ProtocolGrpc
+  ProtocolGrpcWeb
+  // A number this .proto file doesn't list (a newer one may).
+  ProtocolUnlisted(number: Int)
+
+  fn number(self) -> Int {
+    match self {
+      ProtocolUnspecified -> 0
+      ProtocolConnect -> 1
+      ProtocolGrpc -> 2
+      ProtocolGrpcWeb -> 3
+      ProtocolUnlisted(n) -> n
+    }
+  }
+}
+
+fn protocol_from_number(n: Int) -> Protocol {
+  match n {
+    0 -> ProtocolUnspecified
+    1 -> ProtocolConnect
+    2 -> ProtocolGrpc
+    3 -> ProtocolGrpcWeb
+    _ -> ProtocolUnlisted(n)
+  }
+}
+
+// enum connectrpc.conformance.v1.Codec
+enum Codec {
+  CodecUnspecified
+  CodecProto
+  CodecJson
+  CodecText
+  // A number this .proto file doesn't list (a newer one may).
+  CodecUnlisted(number: Int)
+
+  fn number(self) -> Int {
+    match self {
+      CodecUnspecified -> 0
+      CodecProto -> 1
+      CodecJson -> 2
+      CodecText -> 3
+      CodecUnlisted(n) -> n
+    }
+  }
+}
+
+fn codec_from_number(n: Int) -> Codec {
+  match n {
+    0 -> CodecUnspecified
+    1 -> CodecProto
+    2 -> CodecJson
+    3 -> CodecText
+    _ -> CodecUnlisted(n)
+  }
+}
+
+// enum connectrpc.conformance.v1.Compression
+enum Compression {
+  CompressionUnspecified
+  CompressionIdentity
+  CompressionGzip
+  CompressionBr
+  CompressionZstd
+  CompressionDeflate
+  CompressionSnappy
+  // A number this .proto file doesn't list (a newer one may).
+  CompressionUnlisted(number: Int)
+
+  fn number(self) -> Int {
+    match self {
+      CompressionUnspecified -> 0
+      CompressionIdentity -> 1
+      CompressionGzip -> 2
+      CompressionBr -> 3
+      CompressionZstd -> 4
+      CompressionDeflate -> 5
+      CompressionSnappy -> 6
+      CompressionUnlisted(n) -> n
+    }
+  }
+}
+
+fn compression_from_number(n: Int) -> Compression {
+  match n {
+    0 -> CompressionUnspecified
+    1 -> CompressionIdentity
+    2 -> CompressionGzip
+    3 -> CompressionBr
+    4 -> CompressionZstd
+    5 -> CompressionDeflate
+    6 -> CompressionSnappy
+    _ -> CompressionUnlisted(n)
+  }
+}
+
+// enum connectrpc.conformance.v1.StreamType
+enum StreamType {
+  StreamTypeUnspecified
+  StreamTypeUnary
+  StreamTypeClientStream
+  StreamTypeServerStream
+  StreamTypeHalfDuplexBidiStream
+  StreamTypeFullDuplexBidiStream
+  // A number this .proto file doesn't list (a newer one may).
+  StreamTypeUnlisted(number: Int)
+
+  fn number(self) -> Int {
+    match self {
+      StreamTypeUnspecified -> 0
+      StreamTypeUnary -> 1
+      StreamTypeClientStream -> 2
+      StreamTypeServerStream -> 3
+      StreamTypeHalfDuplexBidiStream -> 4
+      StreamTypeFullDuplexBidiStream -> 5
+      StreamTypeUnlisted(n) -> n
+    }
+  }
+}
+
+fn stream_type_from_number(n: Int) -> StreamType {
+  match n {
+    0 -> StreamTypeUnspecified
+    1 -> StreamTypeUnary
+    2 -> StreamTypeClientStream
+    3 -> StreamTypeServerStream
+    4 -> StreamTypeHalfDuplexBidiStream
+    5 -> StreamTypeFullDuplexBidiStream
+    _ -> StreamTypeUnlisted(n)
+  }
+}
+
+// enum connectrpc.conformance.v1.Code
+enum Code {
+  CodeUnspecified
+  CodeCanceled
+  CodeUnknown
+  CodeInvalidArgument
+  CodeDeadlineExceeded
+  CodeNotFound
+  CodeAlreadyExists
+  CodePermissionDenied
+  CodeResourceExhausted
+  CodeFailedPrecondition
+  CodeAborted
+  CodeOutOfRange
+  CodeUnimplemented
+  CodeInternal
+  CodeUnavailable
+  CodeDataLoss
+  CodeUnauthenticated
+  // A number this .proto file doesn't list (a newer one may).
+  CodeUnlisted(number: Int)
+
+  fn number(self) -> Int {
+    match self {
+      CodeUnspecified -> 0
+      CodeCanceled -> 1
+      CodeUnknown -> 2
+      CodeInvalidArgument -> 3
+      CodeDeadlineExceeded -> 4
+      CodeNotFound -> 5
+      CodeAlreadyExists -> 6
+      CodePermissionDenied -> 7
+      CodeResourceExhausted -> 8
+      CodeFailedPrecondition -> 9
+      CodeAborted -> 10
+      CodeOutOfRange -> 11
+      CodeUnimplemented -> 12
+      CodeInternal -> 13
+      CodeUnavailable -> 14
+      CodeDataLoss -> 15
+      CodeUnauthenticated -> 16
+      CodeUnlisted(n) -> n
+    }
+  }
+}
+
+fn code_from_number(n: Int) -> Code {
+  match n {
+    0 -> CodeUnspecified
+    1 -> CodeCanceled
+    2 -> CodeUnknown
+    3 -> CodeInvalidArgument
+    4 -> CodeDeadlineExceeded
+    5 -> CodeNotFound
+    6 -> CodeAlreadyExists
+    7 -> CodePermissionDenied
+    8 -> CodeResourceExhausted
+    9 -> CodeFailedPrecondition
+    10 -> CodeAborted
+    11 -> CodeOutOfRange
+    12 -> CodeUnimplemented
+    13 -> CodeInternal
+    14 -> CodeUnavailable
+    15 -> CodeDataLoss
+    16 -> CodeUnauthenticated
+    _ -> CodeUnlisted(n)
+  }
+}
+
+// message connectrpc.conformance.v1.Config
+type Config {
+  features: Features? = none
+  include_cases: List[ConfigCase] = []
+  exclude_cases: List[ConfigCase] = []
+  // Fields this .proto file doesn't know, kept to be written back.
+  unknown_fields: Bytes = "".to_bytes()
+
+  fn encode(self) -> Bytes {
+    var w = protobuf.writer()
+    match self.features {
+      some(x) -> {
+        w.message(1, x.encode())
+      }
+      none -> {}
+    }
+    for x in self.include_cases {
+      w.message(2, x.encode())
+    }
+    for x in self.exclude_cases {
+      w.message(3, x.encode())
+    }
+    w.raw(self.unknown_fields)
+    w.done()
+  }
+}
+
+fn decode_config(data: Bytes) -> Config! {
+  var m = Config()
+  for f in protobuf.fields(data) {
+    match f.number {
+      1 -> {
+        if f.wire == protobuf.LENGTH {
+          match m.features {
+            some(prev) -> {
+              m.features = decode_features(prev.encode() + f.bytes())
+            }
+            none -> {
+              m.features = decode_features(f.bytes())
+            }
+          }
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      2 -> {
+        if f.wire == protobuf.LENGTH {
+          m.include_cases.push(decode_config_case(f.bytes()))
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      3 -> {
+        if f.wire == protobuf.LENGTH {
+          m.exclude_cases.push(decode_config_case(f.bytes()))
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      _ -> {
+        m.unknown_fields = m.unknown_fields + f.raw()
+      }
+    }
+  }
+  m
+}
+
+// message connectrpc.conformance.v1.Features
+type Features {
+  versions: List[HTTPVersion] = []
+  protocols: List[Protocol] = []
+  codecs: List[Codec] = []
+  compressions: List[Compression] = []
+  stream_types: List[StreamType] = []
+  supports_h2c: Bool? = none
+  supports_tls: Bool? = none
+  supports_tls_client_certs: Bool? = none
+  supports_trailers: Bool? = none
+  supports_half_duplex_bidi_over_http1: Bool? = none
+  supports_connect_get: Bool? = none
+  supports_message_receive_limit: Bool? = none
+  supports_websocket: Bool? = none
+  // Fields this .proto file doesn't know, kept to be written back.
+  unknown_fields: Bytes = "".to_bytes()
+
+  fn encode(self) -> Bytes {
+    var w = protobuf.writer()
+    var numbers1: List[Int] = []
+    for x in self.versions {
+      numbers1.push(x.number())
+    }
+    w.packed_int(1, numbers1)
+    var numbers2: List[Int] = []
+    for x in self.protocols {
+      numbers2.push(x.number())
+    }
+    w.packed_int(2, numbers2)
+    var numbers3: List[Int] = []
+    for x in self.codecs {
+      numbers3.push(x.number())
+    }
+    w.packed_int(3, numbers3)
+    var numbers4: List[Int] = []
+    for x in self.compressions {
+      numbers4.push(x.number())
+    }
+    w.packed_int(4, numbers4)
+    var numbers5: List[Int] = []
+    for x in self.stream_types {
+      numbers5.push(x.number())
+    }
+    w.packed_int(5, numbers5)
+    match self.supports_h2c {
+      some(x) -> {
+        w.bool(6, x)
+      }
+      none -> {}
+    }
+    match self.supports_tls {
+      some(x) -> {
+        w.bool(7, x)
+      }
+      none -> {}
+    }
+    match self.supports_tls_client_certs {
+      some(x) -> {
+        w.bool(8, x)
+      }
+      none -> {}
+    }
+    match self.supports_trailers {
+      some(x) -> {
+        w.bool(9, x)
+      }
+      none -> {}
+    }
+    match self.supports_half_duplex_bidi_over_http1 {
+      some(x) -> {
+        w.bool(10, x)
+      }
+      none -> {}
+    }
+    match self.supports_connect_get {
+      some(x) -> {
+        w.bool(11, x)
+      }
+      none -> {}
+    }
+    match self.supports_message_receive_limit {
+      some(x) -> {
+        w.bool(12, x)
+      }
+      none -> {}
+    }
+    match self.supports_websocket {
+      some(x) -> {
+        w.bool(13, x)
+      }
+      none -> {}
+    }
+    w.raw(self.unknown_fields)
+    w.done()
+  }
+}
+
+fn decode_features(data: Bytes) -> Features! {
+  var m = Features()
+  for f in protobuf.fields(data) {
+    match f.number {
+      1 -> {
+        if f.wire == protobuf.VARINT or f.wire == protobuf.LENGTH {
+          for x in f.int32s() {
+            m.versions.push(h_t_t_p_version_from_number(x))
+          }
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      2 -> {
+        if f.wire == protobuf.VARINT or f.wire == protobuf.LENGTH {
+          for x in f.int32s() {
+            m.protocols.push(protocol_from_number(x))
+          }
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      3 -> {
+        if f.wire == protobuf.VARINT or f.wire == protobuf.LENGTH {
+          for x in f.int32s() {
+            m.codecs.push(codec_from_number(x))
+          }
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      4 -> {
+        if f.wire == protobuf.VARINT or f.wire == protobuf.LENGTH {
+          for x in f.int32s() {
+            m.compressions.push(compression_from_number(x))
+          }
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      5 -> {
+        if f.wire == protobuf.VARINT or f.wire == protobuf.LENGTH {
+          for x in f.int32s() {
+            m.stream_types.push(stream_type_from_number(x))
+          }
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      6 -> {
+        if f.wire == protobuf.VARINT {
+          m.supports_h2c = f.bool()
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      7 -> {
+        if f.wire == protobuf.VARINT {
+          m.supports_tls = f.bool()
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      8 -> {
+        if f.wire == protobuf.VARINT {
+          m.supports_tls_client_certs = f.bool()
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      9 -> {
+        if f.wire == protobuf.VARINT {
+          m.supports_trailers = f.bool()
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      10 -> {
+        if f.wire == protobuf.VARINT {
+          m.supports_half_duplex_bidi_over_http1 = f.bool()
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      11 -> {
+        if f.wire == protobuf.VARINT {
+          m.supports_connect_get = f.bool()
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      12 -> {
+        if f.wire == protobuf.VARINT {
+          m.supports_message_receive_limit = f.bool()
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      13 -> {
+        if f.wire == protobuf.VARINT {
+          m.supports_websocket = f.bool()
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      _ -> {
+        m.unknown_fields = m.unknown_fields + f.raw()
+      }
+    }
+  }
+  m
+}
+
+// message connectrpc.conformance.v1.ConfigCase
+type ConfigCase {
+  version: HTTPVersion = HTTPVersionHttpVersionUnspecified
+  protocol: Protocol = ProtocolUnspecified
+  codec: Codec = CodecUnspecified
+  compression: Compression = CompressionUnspecified
+  stream_type: StreamType = StreamTypeUnspecified
+  use_tls: Bool? = none
+  use_tls_client_certs: Bool? = none
+  use_message_receive_limit: Bool? = none
+  use_websocket: Bool? = none
+  // Fields this .proto file doesn't know, kept to be written back.
+  unknown_fields: Bytes = "".to_bytes()
+
+  fn encode(self) -> Bytes {
+    var w = protobuf.writer()
+    if self.version.number() != 0 {
+      w.int(1, self.version.number())
+    }
+    if self.protocol.number() != 0 {
+      w.int(2, self.protocol.number())
+    }
+    if self.codec.number() != 0 {
+      w.int(3, self.codec.number())
+    }
+    if self.compression.number() != 0 {
+      w.int(4, self.compression.number())
+    }
+    if self.stream_type.number() != 0 {
+      w.int(5, self.stream_type.number())
+    }
+    match self.use_tls {
+      some(x) -> {
+        w.bool(6, x)
+      }
+      none -> {}
+    }
+    match self.use_tls_client_certs {
+      some(x) -> {
+        w.bool(7, x)
+      }
+      none -> {}
+    }
+    match self.use_message_receive_limit {
+      some(x) -> {
+        w.bool(8, x)
+      }
+      none -> {}
+    }
+    match self.use_websocket {
+      some(x) -> {
+        w.bool(9, x)
+      }
+      none -> {}
+    }
+    w.raw(self.unknown_fields)
+    w.done()
+  }
+}
+
+fn decode_config_case(data: Bytes) -> ConfigCase! {
+  var m = ConfigCase()
+  for f in protobuf.fields(data) {
+    match f.number {
+      1 -> {
+        if f.wire == protobuf.VARINT {
+          m.version = h_t_t_p_version_from_number(f.int32())
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      2 -> {
+        if f.wire == protobuf.VARINT {
+          m.protocol = protocol_from_number(f.int32())
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      3 -> {
+        if f.wire == protobuf.VARINT {
+          m.codec = codec_from_number(f.int32())
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      4 -> {
+        if f.wire == protobuf.VARINT {
+          m.compression = compression_from_number(f.int32())
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      5 -> {
+        if f.wire == protobuf.VARINT {
+          m.stream_type = stream_type_from_number(f.int32())
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      6 -> {
+        if f.wire == protobuf.VARINT {
+          m.use_tls = f.bool()
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      7 -> {
+        if f.wire == protobuf.VARINT {
+          m.use_tls_client_certs = f.bool()
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      8 -> {
+        if f.wire == protobuf.VARINT {
+          m.use_message_receive_limit = f.bool()
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      9 -> {
+        if f.wire == protobuf.VARINT {
+          m.use_websocket = f.bool()
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      _ -> {
+        m.unknown_fields = m.unknown_fields + f.raw()
+      }
+    }
+  }
+  m
+}
+
+// message connectrpc.conformance.v1.TLSCreds
+type TLSCreds {
+  cert: Bytes = "".to_bytes()
+  key: Bytes = "".to_bytes()
+  // Fields this .proto file doesn't know, kept to be written back.
+  unknown_fields: Bytes = "".to_bytes()
+
+  fn encode(self) -> Bytes {
+    var w = protobuf.writer()
+    if self.cert.len() > 0 {
+      w.bytes(1, self.cert)
+    }
+    if self.key.len() > 0 {
+      w.bytes(2, self.key)
+    }
+    w.raw(self.unknown_fields)
+    w.done()
+  }
+}
+
+fn decode_t_l_s_creds(data: Bytes) -> TLSCreds! {
+  var m = TLSCreds()
+  for f in protobuf.fields(data) {
+    match f.number {
+      1 -> {
+        if f.wire == protobuf.LENGTH {
+          m.cert = f.bytes()
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      2 -> {
+        if f.wire == protobuf.LENGTH {
+          m.key = f.bytes()
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      _ -> {
+        m.unknown_fields = m.unknown_fields + f.raw()
+      }
+    }
+  }
+  m
+}
+
+/*
+  connectrpc/conformance/v1/config.proto's descriptor (a serialized
+  google.protobuf.FileDescriptorProto), for gRPC reflection:
+  `grpc.server().reflection([file_descriptor()])`.
+*/
+fn file_descriptor() -> Bytes {
+  base64.decode(
+    "CiZjb25uZWN0cnBjL2NvbmZvcm1hbmNlL3YxL2NvbmZpZy5wcm90bxIZY29ubmVjdHJwYy5jb25m" +
+    "b3JtYW5jZS52MSLhAQoGQ29uZmlnEj8KCGZlYXR1cmVzGAEgASgLMiMuY29ubmVjdHJwYy5jb25m" +
+    "b3JtYW5jZS52MS5GZWF0dXJlc1IIZmVhdHVyZXMSSgoNaW5jbHVkZV9jYXNlcxgCIAMoCzIlLmNv" +
+    "bm5lY3RycGMuY29uZm9ybWFuY2UudjEuQ29uZmlnQ2FzZVIMaW5jbHVkZUNhc2VzEkoKDWV4Y2x1" +
+    "ZGVfY2FzZXMYAyADKAsyJS5jb25uZWN0cnBjLmNvbmZvcm1hbmNlLnYxLkNvbmZpZ0Nhc2VSDGV4" +
+    "Y2x1ZGVDYXNlcyL+BwoIRmVhdHVyZXMSQgoIdmVyc2lvbnMYASADKA4yJi5jb25uZWN0cnBjLmNv" +
+    "bmZvcm1hbmNlLnYxLkhUVFBWZXJzaW9uUgh2ZXJzaW9ucxJBCglwcm90b2NvbHMYAiADKA4yIy5j" +
+    "b25uZWN0cnBjLmNvbmZvcm1hbmNlLnYxLlByb3RvY29sUglwcm90b2NvbHMSOAoGY29kZWNzGAMg" +
+    "AygOMiAuY29ubmVjdHJwYy5jb25mb3JtYW5jZS52MS5Db2RlY1IGY29kZWNzEkoKDGNvbXByZXNz" +
+    "aW9ucxgEIAMoDjImLmNvbm5lY3RycGMuY29uZm9ybWFuY2UudjEuQ29tcHJlc3Npb25SDGNvbXBy" +
+    "ZXNzaW9ucxJICgxzdHJlYW1fdHlwZXMYBSADKA4yJS5jb25uZWN0cnBjLmNvbmZvcm1hbmNlLnYx" +
+    "LlN0cmVhbVR5cGVSC3N0cmVhbVR5cGVzEiYKDHN1cHBvcnRzX2gyYxgGIAEoCEgAUgtzdXBwb3J0" +
+    "c0gyY4gBARImCgxzdXBwb3J0c190bHMYByABKAhIAVILc3VwcG9ydHNUbHOIAQESPgoZc3VwcG9y" +
+    "dHNfdGxzX2NsaWVudF9jZXJ0cxgIIAEoCEgCUhZzdXBwb3J0c1Rsc0NsaWVudENlcnRziAEBEjAK" +
+    "EXN1cHBvcnRzX3RyYWlsZXJzGAkgASgISANSEHN1cHBvcnRzVHJhaWxlcnOIAQESUgokc3VwcG9y" +
+    "dHNfaGFsZl9kdXBsZXhfYmlkaV9vdmVyX2h0dHAxGAogASgISARSH3N1cHBvcnRzSGFsZkR1cGxl" +
+    "eEJpZGlPdmVySHR0cDGIAQESNQoUc3VwcG9ydHNfY29ubmVjdF9nZXQYCyABKAhIBVISc3VwcG9y" +
+    "dHNDb25uZWN0R2V0iAEBEkgKHnN1cHBvcnRzX21lc3NhZ2VfcmVjZWl2ZV9saW1pdBgMIAEoCEgG" +
+    "UhtzdXBwb3J0c01lc3NhZ2VSZWNlaXZlTGltaXSIAQESMgoSc3VwcG9ydHNfd2Vic29ja2V0GA0g" +
+    "ASgISAdSEXN1cHBvcnRzV2Vic29ja2V0iAEBQg8KDV9zdXBwb3J0c19oMmNCDwoNX3N1cHBvcnRz" +
+    "X3Rsc0IcChpfc3VwcG9ydHNfdGxzX2NsaWVudF9jZXJ0c0IUChJfc3VwcG9ydHNfdHJhaWxlcnNC" +
+    "JwolX3N1cHBvcnRzX2hhbGZfZHVwbGV4X2JpZGlfb3Zlcl9odHRwMUIXChVfc3VwcG9ydHNfY29u" +
+    "bmVjdF9nZXRCIQofX3N1cHBvcnRzX21lc3NhZ2VfcmVjZWl2ZV9saW1pdEIVChNfc3VwcG9ydHNf" +
+    "d2Vic29ja2V0IuwECgpDb25maWdDYXNlEkAKB3ZlcnNpb24YASABKA4yJi5jb25uZWN0cnBjLmNv" +
+    "bmZvcm1hbmNlLnYxLkhUVFBWZXJzaW9uUgd2ZXJzaW9uEj8KCHByb3RvY29sGAIgASgOMiMuY29u" +
+    "bmVjdHJwYy5jb25mb3JtYW5jZS52MS5Qcm90b2NvbFIIcHJvdG9jb2wSNgoFY29kZWMYAyABKA4y" +
+    "IC5jb25uZWN0cnBjLmNvbmZvcm1hbmNlLnYxLkNvZGVjUgVjb2RlYxJICgtjb21wcmVzc2lvbhgE" +
+    "IAEoDjImLmNvbm5lY3RycGMuY29uZm9ybWFuY2UudjEuQ29tcHJlc3Npb25SC2NvbXByZXNzaW9u" +
+    "EkYKC3N0cmVhbV90eXBlGAUgASgOMiUuY29ubmVjdHJwYy5jb25mb3JtYW5jZS52MS5TdHJlYW1U" +
+    "eXBlUgpzdHJlYW1UeXBlEhwKB3VzZV90bHMYBiABKAhIAFIGdXNlVGxziAEBEjQKFHVzZV90bHNf" +
+    "Y2xpZW50X2NlcnRzGAcgASgISAFSEXVzZVRsc0NsaWVudENlcnRziAEBEj4KGXVzZV9tZXNzYWdl" +
+    "X3JlY2VpdmVfbGltaXQYCCABKAhIAlIWdXNlTWVzc2FnZVJlY2VpdmVMaW1pdIgBARIoCg11c2Vf" +
+    "d2Vic29ja2V0GAkgASgISANSDHVzZVdlYnNvY2tldIgBAUIKCghfdXNlX3Rsc0IXChVfdXNlX3Rs" +
+    "c19jbGllbnRfY2VydHNCHAoaX3VzZV9tZXNzYWdlX3JlY2VpdmVfbGltaXRCEAoOX3VzZV93ZWJz" +
+    "b2NrZXQiMAoIVExTQ3JlZHMSEgoEY2VydBgBIAEoDFIEY2VydBIQCgNrZXkYAiABKAxSA2tleSpn" +
+    "CgtIVFRQVmVyc2lvbhIcChhIVFRQX1ZFUlNJT05fVU5TUEVDSUZJRUQQABISCg5IVFRQX1ZFUlNJ" +
+    "T05fMRABEhIKDkhUVFBfVkVSU0lPTl8yEAISEgoOSFRUUF9WRVJTSU9OXzMQAypkCghQcm90b2Nv" +
+    "bBIYChRQUk9UT0NPTF9VTlNQRUNJRklFRBAAEhQKEFBST1RPQ09MX0NPTk5FQ1QQARIRCg1QUk9U" +
+    "T0NPTF9HUlBDEAISFQoRUFJPVE9DT0xfR1JQQ19XRUIQAypTCgVDb2RlYxIVChFDT0RFQ19VTlNQ" +
+    "RUNJRklFRBAAEg8KC0NPREVDX1BST1RPEAESDgoKQ09ERUNfSlNPThACEhIKCkNPREVDX1RFWFQQ" +
+    "AxoCCAEqtQEKC0NvbXByZXNzaW9uEhsKF0NPTVBSRVNTSU9OX1VOU1BFQ0lGSUVEEAASGAoUQ09N" +
+    "UFJFU1NJT05fSURFTlRJVFkQARIUChBDT01QUkVTU0lPTl9HWklQEAISEgoOQ09NUFJFU1NJT05f" +
+    "QlIQAxIUChBDT01QUkVTU0lPTl9aU1REEAQSFwoTQ09NUFJFU1NJT05fREVGTEFURRAFEhYKEkNP" +
+    "TVBSRVNTSU9OX1NOQVBQWRAGKtABCgpTdHJlYW1UeXBlEhsKF1NUUkVBTV9UWVBFX1VOU1BFQ0lG" +
+    "SUVEEAASFQoRU1RSRUFNX1RZUEVfVU5BUlkQARIdChlTVFJFQU1fVFlQRV9DTElFTlRfU1RSRUFN" +
+    "EAISHQoZU1RSRUFNX1RZUEVfU0VSVkVSX1NUUkVBTRADEicKI1NUUkVBTV9UWVBFX0hBTEZfRFVQ" +
+    "TEVYX0JJRElfU1RSRUFNEAQSJwojU1RSRUFNX1RZUEVfRlVMTF9EVVBMRVhfQklESV9TVFJFQU0Q" +
+    "BSqUAwoEQ29kZRIUChBDT0RFX1VOU1BFQ0lGSUVEEAASEQoNQ09ERV9DQU5DRUxFRBABEhAKDENP" +
+    "REVfVU5LTk9XThACEhkKFUNPREVfSU5WQUxJRF9BUkdVTUVOVBADEhoKFkNPREVfREVBRExJTkVf" +
+    "RVhDRUVERUQQBBISCg5DT0RFX05PVF9GT1VORBAFEhcKE0NPREVfQUxSRUFEWV9FWElTVFMQBhIa" +
+    "ChZDT0RFX1BFUk1JU1NJT05fREVOSUVEEAcSGwoXQ09ERV9SRVNPVVJDRV9FWEhBVVNURUQQCBIc" +
+    "ChhDT0RFX0ZBSUxFRF9QUkVDT05ESVRJT04QCRIQCgxDT0RFX0FCT1JURUQQChIVChFDT0RFX09V" +
+    "VF9PRl9SQU5HRRALEhYKEkNPREVfVU5JTVBMRU1FTlRFRBAMEhEKDUNPREVfSU5URVJOQUwQDRIU" +
+    "ChBDT0RFX1VOQVZBSUxBQkxFEA4SEgoOQ09ERV9EQVRBX0xPU1MQDxIYChRDT0RFX1VOQVVUSEVO" +
+    "VElDQVRFRBAQYgZwcm90bzM="
+  ) ?? "".to_bytes()
+}

@@ -1,0 +1,45 @@
+/*
+  The BinX side of the server benchmark: Shop.Put, which answers a
+  shop.v1.Ask with a shop.v1.Got, over Connect, gRPC and gRPC-Web, proto
+  or JSON, HTTP/1.1 or 2 (see run.sh).
+
+    binx build server.bx -o .bin/server && .bin/server 27601
+*/
+
+import fs
+import grpc
+import os
+import protobuf
+
+fn put(_c: grpc.Context, b: Bytes) -> Bytes! {
+  var city = ""
+  var cents = 0
+  for f in protobuf.fields(b)? {
+    match f.number {
+      1 -> city = f.string()
+      2 -> cents = f.int()
+      _ -> {}
+    }
+  }
+  var w = protobuf.writer()
+  w.string(1, city)
+  w.int(2, cents)
+  w.string(3, "connect")
+  w.done()
+}
+
+fn main() {
+  let args = os.args()
+  let port = (if args.len() > 0 { args[0] } else { "27601" }).to_int() ?? 27601
+  let shop = fs.read_bytes("../testdata/connect/shop.desc") catch e {
+    print(e.message)
+    return
+  }
+  let types = protobuf.registry([shop]) catch e {
+    print(e.message)
+    return
+  }
+  grpc.server().registry(types).unary("/shop.v1.Shop/Put", put).serve(port) catch e {
+    print(e.message)
+  }
+}

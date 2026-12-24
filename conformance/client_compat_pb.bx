@@ -1,0 +1,767 @@
+/*
+  Written by `binx protoc` from connectrpc/conformance/v1/client_compat.proto. Don't change it here: change the
+  .proto file, then run `binx protoc` again.
+*/
+
+import base64
+import protobuf
+import any_pb
+import config_pb
+import empty_pb
+import service_pb
+import struct_pb
+
+// message connectrpc.conformance.v1.ClientCompatRequest
+type ClientCompatRequest {
+  test_name: String = ""
+  http_version: config_pb.HTTPVersion = config_pb.HTTPVersionHttpVersionUnspecified
+  protocol: config_pb.Protocol = config_pb.ProtocolUnspecified
+  codec: config_pb.Codec = config_pb.CodecUnspecified
+  compression: config_pb.Compression = config_pb.CompressionUnspecified
+  host: String = ""
+  port: Int = 0
+  server_tls_cert: Bytes = "".to_bytes()
+  client_tls_creds: config_pb.TLSCreds? = none
+  message_receive_limit: Int = 0
+  service: String? = none
+  method: String? = none
+  stream_type: config_pb.StreamType = config_pb.StreamTypeUnspecified
+  use_get_http_method: Bool = false
+  use_websocket: Bool = false
+  request_headers: List[service_pb.Header] = []
+  request_messages: List[any_pb.Any] = []
+  timeout_ms: Int? = none
+  request_delay_ms: Int = 0
+  cancel: ClientCompatRequestCancel? = none
+  raw_request: service_pb.RawHTTPRequest? = none
+  raw_websocket_request: service_pb.RawWebSocketRequest? = none
+  // Fields this .proto file doesn't know, kept to be written back.
+  unknown_fields: Bytes = "".to_bytes()
+
+  fn encode(self) -> Bytes {
+    var w = protobuf.writer()
+    if self.test_name != "" {
+      w.string(1, self.test_name)
+    }
+    if self.http_version.number() != 0 {
+      w.int(2, self.http_version.number())
+    }
+    if self.protocol.number() != 0 {
+      w.int(3, self.protocol.number())
+    }
+    if self.codec.number() != 0 {
+      w.int(4, self.codec.number())
+    }
+    if self.compression.number() != 0 {
+      w.int(5, self.compression.number())
+    }
+    if self.host != "" {
+      w.string(6, self.host)
+    }
+    if self.port != 0 {
+      w.int(7, self.port)
+    }
+    if self.server_tls_cert.len() > 0 {
+      w.bytes(8, self.server_tls_cert)
+    }
+    match self.client_tls_creds {
+      some(x) -> {
+        w.message(9, x.encode())
+      }
+      none -> {}
+    }
+    if self.message_receive_limit != 0 {
+      w.int(10, self.message_receive_limit)
+    }
+    match self.service {
+      some(x) -> {
+        w.string(11, x)
+      }
+      none -> {}
+    }
+    match self.method {
+      some(x) -> {
+        w.string(12, x)
+      }
+      none -> {}
+    }
+    if self.stream_type.number() != 0 {
+      w.int(13, self.stream_type.number())
+    }
+    if self.use_get_http_method {
+      w.bool(14, self.use_get_http_method)
+    }
+    for x in self.request_headers {
+      w.message(15, x.encode())
+    }
+    for x in self.request_messages {
+      w.message(16, x.encode())
+    }
+    match self.timeout_ms {
+      some(x) -> {
+        w.int(17, x)
+      }
+      none -> {}
+    }
+    if self.request_delay_ms != 0 {
+      w.int(18, self.request_delay_ms)
+    }
+    match self.cancel {
+      some(x) -> {
+        w.message(19, x.encode())
+      }
+      none -> {}
+    }
+    match self.raw_request {
+      some(x) -> {
+        w.message(20, x.encode())
+      }
+      none -> {}
+    }
+    match self.raw_websocket_request {
+      some(x) -> {
+        w.message(21, x.encode())
+      }
+      none -> {}
+    }
+    if self.use_websocket {
+      w.bool(22, self.use_websocket)
+    }
+    w.raw(self.unknown_fields)
+    w.done()
+  }
+}
+
+fn decode_client_compat_request(data: Bytes) -> ClientCompatRequest! {
+  var m = ClientCompatRequest()
+  for f in protobuf.fields(data) {
+    match f.number {
+      1 -> {
+        if f.wire == protobuf.LENGTH {
+          m.test_name = f.string()
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      2 -> {
+        if f.wire == protobuf.VARINT {
+          m.http_version = config_pb.h_t_t_p_version_from_number(f.int32())
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      3 -> {
+        if f.wire == protobuf.VARINT {
+          m.protocol = config_pb.protocol_from_number(f.int32())
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      4 -> {
+        if f.wire == protobuf.VARINT {
+          m.codec = config_pb.codec_from_number(f.int32())
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      5 -> {
+        if f.wire == protobuf.VARINT {
+          m.compression = config_pb.compression_from_number(f.int32())
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      6 -> {
+        if f.wire == protobuf.LENGTH {
+          m.host = f.string()
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      7 -> {
+        if f.wire == protobuf.VARINT {
+          m.port = f.uint32()
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      8 -> {
+        if f.wire == protobuf.LENGTH {
+          m.server_tls_cert = f.bytes()
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      9 -> {
+        if f.wire == protobuf.LENGTH {
+          match m.client_tls_creds {
+            some(prev) -> {
+              m.client_tls_creds = config_pb.decode_t_l_s_creds(prev.encode() + f.bytes())
+            }
+            none -> {
+              m.client_tls_creds = config_pb.decode_t_l_s_creds(f.bytes())
+            }
+          }
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      10 -> {
+        if f.wire == protobuf.VARINT {
+          m.message_receive_limit = f.uint32()
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      11 -> {
+        if f.wire == protobuf.LENGTH {
+          m.service = f.string()
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      12 -> {
+        if f.wire == protobuf.LENGTH {
+          m.method = f.string()
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      13 -> {
+        if f.wire == protobuf.VARINT {
+          m.stream_type = config_pb.stream_type_from_number(f.int32())
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      14 -> {
+        if f.wire == protobuf.VARINT {
+          m.use_get_http_method = f.bool()
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      22 -> {
+        if f.wire == protobuf.VARINT {
+          m.use_websocket = f.bool()
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      15 -> {
+        if f.wire == protobuf.LENGTH {
+          m.request_headers.push(service_pb.decode_header(f.bytes()))
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      16 -> {
+        if f.wire == protobuf.LENGTH {
+          m.request_messages.push(any_pb.decode_any(f.bytes()))
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      17 -> {
+        if f.wire == protobuf.VARINT {
+          m.timeout_ms = f.uint32()
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      18 -> {
+        if f.wire == protobuf.VARINT {
+          m.request_delay_ms = f.uint32()
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      19 -> {
+        if f.wire == protobuf.LENGTH {
+          match m.cancel {
+            some(prev) -> {
+              m.cancel = decode_client_compat_request_cancel(prev.encode() + f.bytes())
+            }
+            none -> {
+              m.cancel = decode_client_compat_request_cancel(f.bytes())
+            }
+          }
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      20 -> {
+        if f.wire == protobuf.LENGTH {
+          match m.raw_request {
+            some(prev) -> {
+              m.raw_request = service_pb.decode_raw_h_t_t_p_request(prev.encode() + f.bytes())
+            }
+            none -> {
+              m.raw_request = service_pb.decode_raw_h_t_t_p_request(f.bytes())
+            }
+          }
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      21 -> {
+        if f.wire == protobuf.LENGTH {
+          match m.raw_websocket_request {
+            some(prev) -> {
+              m.raw_websocket_request = service_pb.decode_raw_web_socket_request(prev.encode() + f.bytes())
+            }
+            none -> {
+              m.raw_websocket_request = service_pb.decode_raw_web_socket_request(f.bytes())
+            }
+          }
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      _ -> {
+        m.unknown_fields = m.unknown_fields + f.raw()
+      }
+    }
+  }
+  m
+}
+
+// message connectrpc.conformance.v1.ClientCompatRequest.Cancel
+enum ClientCompatRequestCancelCancelTiming {
+  ClientCompatRequestCancelCancelTimingBeforeCloseSend(value: empty_pb.Empty)
+  ClientCompatRequestCancelCancelTimingAfterCloseSendMs(value: Int)
+  ClientCompatRequestCancelCancelTimingAfterNumResponses(value: Int)
+}
+
+type ClientCompatRequestCancel {
+  cancel_timing: ClientCompatRequestCancelCancelTiming? = none
+  // Fields this .proto file doesn't know, kept to be written back.
+  unknown_fields: Bytes = "".to_bytes()
+
+  fn encode(self) -> Bytes {
+    var w = protobuf.writer()
+    match self.cancel_timing {
+      some(chosen) -> {
+        match chosen {
+          ClientCompatRequestCancelCancelTimingBeforeCloseSend(x) -> {
+            w.message(1, x.encode())
+          }
+          ClientCompatRequestCancelCancelTimingAfterCloseSendMs(x) -> {
+            w.int(2, x)
+          }
+          ClientCompatRequestCancelCancelTimingAfterNumResponses(x) -> {
+            w.int(3, x)
+          }
+        }
+      }
+      none -> {}
+    }
+    w.raw(self.unknown_fields)
+    w.done()
+  }
+}
+
+fn decode_client_compat_request_cancel(data: Bytes) -> ClientCompatRequestCancel! {
+  var m = ClientCompatRequestCancel()
+  for f in protobuf.fields(data) {
+    match f.number {
+      1 -> {
+        if f.wire == protobuf.LENGTH {
+          m.cancel_timing = ClientCompatRequestCancelCancelTimingBeforeCloseSend(empty_pb.decode_empty(f.bytes()))
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      2 -> {
+        if f.wire == protobuf.VARINT {
+          m.cancel_timing = ClientCompatRequestCancelCancelTimingAfterCloseSendMs(f.uint32())
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      3 -> {
+        if f.wire == protobuf.VARINT {
+          m.cancel_timing = ClientCompatRequestCancelCancelTimingAfterNumResponses(f.uint32())
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      _ -> {
+        m.unknown_fields = m.unknown_fields + f.raw()
+      }
+    }
+  }
+  m
+}
+
+// message connectrpc.conformance.v1.ClientCompatResponse
+enum ClientCompatResponseResult {
+  ClientCompatResponseResultResponse(value: ClientResponseResult)
+  ClientCompatResponseResultError(value: ClientErrorResult)
+}
+
+type ClientCompatResponse {
+  test_name: String = ""
+  result: ClientCompatResponseResult? = none
+  // Fields this .proto file doesn't know, kept to be written back.
+  unknown_fields: Bytes = "".to_bytes()
+
+  fn encode(self) -> Bytes {
+    var w = protobuf.writer()
+    if self.test_name != "" {
+      w.string(1, self.test_name)
+    }
+    match self.result {
+      some(chosen) -> {
+        match chosen {
+          ClientCompatResponseResultResponse(x) -> {
+            w.message(2, x.encode())
+          }
+          ClientCompatResponseResultError(x) -> {
+            w.message(3, x.encode())
+          }
+        }
+      }
+      none -> {}
+    }
+    w.raw(self.unknown_fields)
+    w.done()
+  }
+}
+
+fn decode_client_compat_response(data: Bytes) -> ClientCompatResponse! {
+  var m = ClientCompatResponse()
+  for f in protobuf.fields(data) {
+    match f.number {
+      1 -> {
+        if f.wire == protobuf.LENGTH {
+          m.test_name = f.string()
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      2 -> {
+        if f.wire == protobuf.LENGTH {
+          m.result = ClientCompatResponseResultResponse(decode_client_response_result(f.bytes()))
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      3 -> {
+        if f.wire == protobuf.LENGTH {
+          m.result = ClientCompatResponseResultError(decode_client_error_result(f.bytes()))
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      _ -> {
+        m.unknown_fields = m.unknown_fields + f.raw()
+      }
+    }
+  }
+  m
+}
+
+// message connectrpc.conformance.v1.ClientResponseResult
+type ClientResponseResult {
+  response_headers: List[service_pb.Header] = []
+  payloads: List[service_pb.ConformancePayload] = []
+  error: service_pb.Error_? = none
+  response_trailers: List[service_pb.Header] = []
+  num_unsent_requests: Int = 0
+  http_status_code: Int? = none
+  feedback: List[String] = []
+  websocket_close_code: Int? = none
+  // Fields this .proto file doesn't know, kept to be written back.
+  unknown_fields: Bytes = "".to_bytes()
+
+  fn encode(self) -> Bytes {
+    var w = protobuf.writer()
+    for x in self.response_headers {
+      w.message(1, x.encode())
+    }
+    for x in self.payloads {
+      w.message(2, x.encode())
+    }
+    match self.error {
+      some(x) -> {
+        w.message(3, x.encode())
+      }
+      none -> {}
+    }
+    for x in self.response_trailers {
+      w.message(4, x.encode())
+    }
+    if self.num_unsent_requests != 0 {
+      w.int(5, self.num_unsent_requests)
+    }
+    match self.http_status_code {
+      some(x) -> {
+        w.int(6, x)
+      }
+      none -> {}
+    }
+    for x in self.feedback {
+      w.string(7, x)
+    }
+    match self.websocket_close_code {
+      some(x) -> {
+        w.int(8, x)
+      }
+      none -> {}
+    }
+    w.raw(self.unknown_fields)
+    w.done()
+  }
+}
+
+fn decode_client_response_result(data: Bytes) -> ClientResponseResult! {
+  var m = ClientResponseResult()
+  for f in protobuf.fields(data) {
+    match f.number {
+      1 -> {
+        if f.wire == protobuf.LENGTH {
+          m.response_headers.push(service_pb.decode_header(f.bytes()))
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      2 -> {
+        if f.wire == protobuf.LENGTH {
+          m.payloads.push(service_pb.decode_conformance_payload(f.bytes()))
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      3 -> {
+        if f.wire == protobuf.LENGTH {
+          match m.error {
+            some(prev) -> {
+              m.error = service_pb.decode_error_(prev.encode() + f.bytes())
+            }
+            none -> {
+              m.error = service_pb.decode_error_(f.bytes())
+            }
+          }
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      4 -> {
+        if f.wire == protobuf.LENGTH {
+          m.response_trailers.push(service_pb.decode_header(f.bytes()))
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      5 -> {
+        if f.wire == protobuf.VARINT {
+          m.num_unsent_requests = f.int32()
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      6 -> {
+        if f.wire == protobuf.VARINT {
+          m.http_status_code = f.int32()
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      7 -> {
+        if f.wire == protobuf.LENGTH {
+          m.feedback.push(f.string())
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      8 -> {
+        if f.wire == protobuf.VARINT {
+          m.websocket_close_code = f.int32()
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      _ -> {
+        m.unknown_fields = m.unknown_fields + f.raw()
+      }
+    }
+  }
+  m
+}
+
+// message connectrpc.conformance.v1.ClientErrorResult
+type ClientErrorResult {
+  message: String = ""
+  // Fields this .proto file doesn't know, kept to be written back.
+  unknown_fields: Bytes = "".to_bytes()
+
+  fn encode(self) -> Bytes {
+    var w = protobuf.writer()
+    if self.message != "" {
+      w.string(1, self.message)
+    }
+    w.raw(self.unknown_fields)
+    w.done()
+  }
+}
+
+fn decode_client_error_result(data: Bytes) -> ClientErrorResult! {
+  var m = ClientErrorResult()
+  for f in protobuf.fields(data) {
+    match f.number {
+      1 -> {
+        if f.wire == protobuf.LENGTH {
+          m.message = f.string()
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      _ -> {
+        m.unknown_fields = m.unknown_fields + f.raw()
+      }
+    }
+  }
+  m
+}
+
+// message connectrpc.conformance.v1.WireDetails
+type WireDetails {
+  actual_status_code: Int = 0
+  connect_error_raw: struct_pb.Struct? = none
+  actual_http_trailers: List[service_pb.Header] = []
+  actual_grpcweb_trailers: String? = none
+  // Fields this .proto file doesn't know, kept to be written back.
+  unknown_fields: Bytes = "".to_bytes()
+
+  fn encode(self) -> Bytes {
+    var w = protobuf.writer()
+    if self.actual_status_code != 0 {
+      w.int(1, self.actual_status_code)
+    }
+    match self.connect_error_raw {
+      some(x) -> {
+        w.message(2, x.encode())
+      }
+      none -> {}
+    }
+    for x in self.actual_http_trailers {
+      w.message(3, x.encode())
+    }
+    match self.actual_grpcweb_trailers {
+      some(x) -> {
+        w.string(4, x)
+      }
+      none -> {}
+    }
+    w.raw(self.unknown_fields)
+    w.done()
+  }
+}
+
+fn decode_wire_details(data: Bytes) -> WireDetails! {
+  var m = WireDetails()
+  for f in protobuf.fields(data) {
+    match f.number {
+      1 -> {
+        if f.wire == protobuf.VARINT {
+          m.actual_status_code = f.int32()
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      2 -> {
+        if f.wire == protobuf.LENGTH {
+          match m.connect_error_raw {
+            some(prev) -> {
+              m.connect_error_raw = struct_pb.decode_struct(prev.encode() + f.bytes())
+            }
+            none -> {
+              m.connect_error_raw = struct_pb.decode_struct(f.bytes())
+            }
+          }
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      3 -> {
+        if f.wire == protobuf.LENGTH {
+          m.actual_http_trailers.push(service_pb.decode_header(f.bytes()))
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      4 -> {
+        if f.wire == protobuf.LENGTH {
+          m.actual_grpcweb_trailers = f.string()
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      _ -> {
+        m.unknown_fields = m.unknown_fields + f.raw()
+      }
+    }
+  }
+  m
+}
+
+/*
+  connectrpc/conformance/v1/client_compat.proto's descriptor (a serialized
+  google.protobuf.FileDescriptorProto), for gRPC reflection:
+  `grpc.server().reflection([file_descriptor()])`.
+*/
+fn file_descriptor() -> Bytes {
+  base64.decode(
+    "Ci1jb25uZWN0cnBjL2NvbmZvcm1hbmNlL3YxL2NsaWVudF9jb21wYXQucHJvdG8SGWNvbm5lY3Ry" +
+    "cGMuY29uZm9ybWFuY2UudjEaJmNvbm5lY3RycGMvY29uZm9ybWFuY2UvdjEvY29uZmlnLnByb3Rv" +
+    "Gidjb25uZWN0cnBjL2NvbmZvcm1hbmNlL3YxL3NlcnZpY2UucHJvdG8aGWdvb2dsZS9wcm90b2J1" +
+    "Zi9hbnkucHJvdG8aG2dvb2dsZS9wcm90b2J1Zi9lbXB0eS5wcm90bxocZ29vZ2xlL3Byb3RvYnVm" +
+    "L3N0cnVjdC5wcm90byKwCwoTQ2xpZW50Q29tcGF0UmVxdWVzdBIbCgl0ZXN0X25hbWUYASABKAlS" +
+    "CHRlc3ROYW1lEkkKDGh0dHBfdmVyc2lvbhgCIAEoDjImLmNvbm5lY3RycGMuY29uZm9ybWFuY2Uu" +
+    "djEuSFRUUFZlcnNpb25SC2h0dHBWZXJzaW9uEj8KCHByb3RvY29sGAMgASgOMiMuY29ubmVjdHJw" +
+    "Yy5jb25mb3JtYW5jZS52MS5Qcm90b2NvbFIIcHJvdG9jb2wSNgoFY29kZWMYBCABKA4yIC5jb25u" +
+    "ZWN0cnBjLmNvbmZvcm1hbmNlLnYxLkNvZGVjUgVjb2RlYxJICgtjb21wcmVzc2lvbhgFIAEoDjIm" +
+    "LmNvbm5lY3RycGMuY29uZm9ybWFuY2UudjEuQ29tcHJlc3Npb25SC2NvbXByZXNzaW9uEhIKBGhv" +
+    "c3QYBiABKAlSBGhvc3QSEgoEcG9ydBgHIAEoDVIEcG9ydBImCg9zZXJ2ZXJfdGxzX2NlcnQYCCAB" +
+    "KAxSDXNlcnZlclRsc0NlcnQSTQoQY2xpZW50X3Rsc19jcmVkcxgJIAEoCzIjLmNvbm5lY3RycGMu" +
+    "Y29uZm9ybWFuY2UudjEuVExTQ3JlZHNSDmNsaWVudFRsc0NyZWRzEjIKFW1lc3NhZ2VfcmVjZWl2" +
+    "ZV9saW1pdBgKIAEoDVITbWVzc2FnZVJlY2VpdmVMaW1pdBIdCgdzZXJ2aWNlGAsgASgJSABSB3Nl" +
+    "cnZpY2WIAQESGwoGbWV0aG9kGAwgASgJSAFSBm1ldGhvZIgBARJGCgtzdHJlYW1fdHlwZRgNIAEo" +
+    "DjIlLmNvbm5lY3RycGMuY29uZm9ybWFuY2UudjEuU3RyZWFtVHlwZVIKc3RyZWFtVHlwZRItChN1" +
+    "c2VfZ2V0X2h0dHBfbWV0aG9kGA4gASgIUhB1c2VHZXRIdHRwTWV0aG9kEiMKDXVzZV93ZWJzb2Nr" +
+    "ZXQYFiABKAhSDHVzZVdlYnNvY2tldBJKCg9yZXF1ZXN0X2hlYWRlcnMYDyADKAsyIS5jb25uZWN0" +
+    "cnBjLmNvbmZvcm1hbmNlLnYxLkhlYWRlclIOcmVxdWVzdEhlYWRlcnMSPwoQcmVxdWVzdF9tZXNz" +
+    "YWdlcxgQIAMoCzIULmdvb2dsZS5wcm90b2J1Zi5BbnlSD3JlcXVlc3RNZXNzYWdlcxIiCgp0aW1l" +
+    "b3V0X21zGBEgASgNSAJSCXRpbWVvdXRNc4gBARIoChByZXF1ZXN0X2RlbGF5X21zGBIgASgNUg5y" +
+    "ZXF1ZXN0RGVsYXlNcxJNCgZjYW5jZWwYEyABKAsyNS5jb25uZWN0cnBjLmNvbmZvcm1hbmNlLnYx" +
+    "LkNsaWVudENvbXBhdFJlcXVlc3QuQ2FuY2VsUgZjYW5jZWwSSgoLcmF3X3JlcXVlc3QYFCABKAsy" +
+    "KS5jb25uZWN0cnBjLmNvbmZvcm1hbmNlLnYxLlJhd0hUVFBSZXF1ZXN0UgpyYXdSZXF1ZXN0EmIK" +
+    "FXJhd193ZWJzb2NrZXRfcmVxdWVzdBgVIAEoCzIuLmNvbm5lY3RycGMuY29uZm9ybWFuY2UudjEu" +
+    "UmF3V2ViU29ja2V0UmVxdWVzdFITcmF3V2Vic29ja2V0UmVxdWVzdBrCAQoGQ2FuY2VsEkQKEWJl" +
+    "Zm9yZV9jbG9zZV9zZW5kGAEgASgLMhYuZ29vZ2xlLnByb3RvYnVmLkVtcHR5SABSD2JlZm9yZUNs" +
+    "b3NlU2VuZBIvChNhZnRlcl9jbG9zZV9zZW5kX21zGAIgASgNSABSEGFmdGVyQ2xvc2VTZW5kTXMS" +
+    "MAoTYWZ0ZXJfbnVtX3Jlc3BvbnNlcxgDIAEoDUgAUhFhZnRlck51bVJlc3BvbnNlc0IPCg1jYW5j" +
+    "ZWxfdGltaW5nQgoKCF9zZXJ2aWNlQgkKB19tZXRob2RCDQoLX3RpbWVvdXRfbXMi0gEKFENsaWVu" +
+    "dENvbXBhdFJlc3BvbnNlEhsKCXRlc3RfbmFtZRgBIAEoCVIIdGVzdE5hbWUSTQoIcmVzcG9uc2UY" +
+    "AiABKAsyLy5jb25uZWN0cnBjLmNvbmZvcm1hbmNlLnYxLkNsaWVudFJlc3BvbnNlUmVzdWx0SABS" +
+    "CHJlc3BvbnNlEkQKBWVycm9yGAMgASgLMiwuY29ubmVjdHJwYy5jb25mb3JtYW5jZS52MS5DbGll" +
+    "bnRFcnJvclJlc3VsdEgAUgVlcnJvckIICgZyZXN1bHQilwQKFENsaWVudFJlc3BvbnNlUmVzdWx0" +
+    "EkwKEHJlc3BvbnNlX2hlYWRlcnMYASADKAsyIS5jb25uZWN0cnBjLmNvbmZvcm1hbmNlLnYxLkhl" +
+    "YWRlclIPcmVzcG9uc2VIZWFkZXJzEkkKCHBheWxvYWRzGAIgAygLMi0uY29ubmVjdHJwYy5jb25m" +
+    "b3JtYW5jZS52MS5Db25mb3JtYW5jZVBheWxvYWRSCHBheWxvYWRzEjYKBWVycm9yGAMgASgLMiAu" +
+    "Y29ubmVjdHJwYy5jb25mb3JtYW5jZS52MS5FcnJvclIFZXJyb3ISTgoRcmVzcG9uc2VfdHJhaWxl" +
+    "cnMYBCADKAsyIS5jb25uZWN0cnBjLmNvbmZvcm1hbmNlLnYxLkhlYWRlclIQcmVzcG9uc2VUcmFp" +
+    "bGVycxIuChNudW1fdW5zZW50X3JlcXVlc3RzGAUgASgFUhFudW1VbnNlbnRSZXF1ZXN0cxItChBo" +
+    "dHRwX3N0YXR1c19jb2RlGAYgASgFSABSDmh0dHBTdGF0dXNDb2RliAEBEhoKCGZlZWRiYWNrGAcg" +
+    "AygJUghmZWVkYmFjaxI1ChR3ZWJzb2NrZXRfY2xvc2VfY29kZRgIIAEoBUgBUhJ3ZWJzb2NrZXRD" +
+    "bG9zZUNvZGWIAQFCEwoRX2h0dHBfc3RhdHVzX2NvZGVCFwoVX3dlYnNvY2tldF9jbG9zZV9jb2Rl" +
+    "Ii0KEUNsaWVudEVycm9yUmVzdWx0EhgKB21lc3NhZ2UYASABKAlSB21lc3NhZ2UirgIKC1dpcmVE" +
+    "ZXRhaWxzEiwKEmFjdHVhbF9zdGF0dXNfY29kZRgBIAEoBVIQYWN0dWFsU3RhdHVzQ29kZRJDChFj" +
+    "b25uZWN0X2Vycm9yX3JhdxgCIAEoCzIXLmdvb2dsZS5wcm90b2J1Zi5TdHJ1Y3RSD2Nvbm5lY3RF" +
+    "cnJvclJhdxJTChRhY3R1YWxfaHR0cF90cmFpbGVycxgDIAMoCzIhLmNvbm5lY3RycGMuY29uZm9y" +
+    "bWFuY2UudjEuSGVhZGVyUhJhY3R1YWxIdHRwVHJhaWxlcnMSOwoXYWN0dWFsX2dycGN3ZWJfdHJh" +
+    "aWxlcnMYBCABKAlIAFIVYWN0dWFsR3JwY3dlYlRyYWlsZXJziAEBQhoKGF9hY3R1YWxfZ3JwY3dl" +
+    "Yl90cmFpbGVyc2IGcHJvdG8z"
+  ) ?? "".to_bytes()
+}

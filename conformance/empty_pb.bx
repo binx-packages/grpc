@@ -1,0 +1,43 @@
+/*
+  Written by `binx protoc` from google/protobuf/empty.proto. Don't change it here: change the
+  .proto file, then run `binx protoc` again.
+*/
+
+import base64
+import protobuf
+
+// message google.protobuf.Empty
+type Empty {
+  // Fields this .proto file doesn't know, kept to be written back.
+  unknown_fields: Bytes = "".to_bytes()
+
+  fn encode(self) -> Bytes {
+    var w = protobuf.writer()
+    w.raw(self.unknown_fields)
+    w.done()
+  }
+}
+
+fn decode_empty(data: Bytes) -> Empty! {
+  var m = Empty()
+  for f in protobuf.fields(data) {
+    match f.number {
+      _ -> {
+        m.unknown_fields = m.unknown_fields + f.raw()
+      }
+    }
+  }
+  m
+}
+
+/*
+  google/protobuf/empty.proto's descriptor (a serialized
+  google.protobuf.FileDescriptorProto), for gRPC reflection:
+  `grpc.server().reflection([file_descriptor()])`.
+*/
+fn file_descriptor() -> Bytes {
+  base64.decode(
+    "Chtnb29nbGUvcHJvdG9idWYvZW1wdHkucHJvdG8SD2dvb2dsZS5wcm90b2J1ZiIHCgVFbXB0eWIG" +
+    "cHJvdG8z"
+  ) ?? "".to_bytes()
+}

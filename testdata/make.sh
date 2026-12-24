@@ -10,3 +10,8 @@ for name in money orders; do
   protoc -I reflect --descriptor_set_out="$tmp/$name.set" "shop/$name.proto"
   binx run unwrap.bx "$tmp/$name.set" "reflect/$name.desc"
 done
+
+# connect/shop.desc, the Connect tests' service (with its method options,
+# which `binx protoc` leaves out).
+protoc -I connect --descriptor_set_out="$tmp/shop.set" connect/shop.proto
+binx run unwrap.bx "$tmp/shop.set" connect/shop.desc

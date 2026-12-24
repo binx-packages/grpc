@@ -1,0 +1,233 @@
+/*
+  Written by `binx protoc` from google/protobuf/struct.proto. Don't change it here: change the
+  .proto file, then run `binx protoc` again.
+*/
+
+import base64
+import protobuf
+
+// enum google.protobuf.NullValue
+enum NullValue {
+  NullValueNullValue
+  // A number this .proto file doesn't list (a newer one may).
+  NullValueUnlisted(number: Int)
+
+  fn number(self) -> Int {
+    match self {
+      NullValueNullValue -> 0
+      NullValueUnlisted(n) -> n
+    }
+  }
+}
+
+fn null_value_from_number(n: Int) -> NullValue {
+  match n {
+    0 -> NullValueNullValue
+    _ -> NullValueUnlisted(n)
+  }
+}
+
+// message google.protobuf.Struct
+type Struct {
+  fields: Map[String, Value] = {}
+  // Fields this .proto file doesn't know, kept to be written back.
+  unknown_fields: Bytes = "".to_bytes()
+
+  fn encode(self) -> Bytes {
+    var w = protobuf.writer()
+    for k in self.fields.keys() {
+      var e = protobuf.writer()
+      e.string(1, k)
+      let v = self.fields[k] ?? Value()
+      e.message(2, v.encode())
+      w.message(1, e.done())
+    }
+    w.raw(self.unknown_fields)
+    w.done()
+  }
+}
+
+fn decode_struct(data: Bytes) -> Struct! {
+  var m = Struct()
+  for f in protobuf.fields(data) {
+    match f.number {
+      1 -> {
+        if f.wire == protobuf.LENGTH {
+          var k = ""
+          var v = Value()
+          for e in protobuf.fields(f.bytes()) {
+            if e.number == 1 and e.wire == protobuf.LENGTH {
+              k = e.string()
+            } else if e.number == 2 and e.wire == protobuf.LENGTH {
+              v = decode_value(e.bytes())
+            }
+          }
+          m.fields[k] = v
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      _ -> {
+        m.unknown_fields = m.unknown_fields + f.raw()
+      }
+    }
+  }
+  m
+}
+
+// message google.protobuf.Value
+enum ValueKind {
+  ValueKindNullValue(value: NullValue)
+  ValueKindNumberValue(value: Float)
+  ValueKindStringValue(value: String)
+  ValueKindBoolValue(value: Bool)
+  ValueKindStructValue(value: Struct)
+  ValueKindListValue(value: ListValue)
+}
+
+type Value {
+  kind: ValueKind? = none
+  // Fields this .proto file doesn't know, kept to be written back.
+  unknown_fields: Bytes = "".to_bytes()
+
+  fn encode(self) -> Bytes {
+    var w = protobuf.writer()
+    match self.kind {
+      some(chosen) -> {
+        match chosen {
+          ValueKindNullValue(x) -> {
+            w.int(1, x.number())
+          }
+          ValueKindNumberValue(x) -> {
+            w.double(2, x)
+          }
+          ValueKindStringValue(x) -> {
+            w.string(3, x)
+          }
+          ValueKindBoolValue(x) -> {
+            w.bool(4, x)
+          }
+          ValueKindStructValue(x) -> {
+            w.message(5, x.encode())
+          }
+          ValueKindListValue(x) -> {
+            w.message(6, x.encode())
+          }
+        }
+      }
+      none -> {}
+    }
+    w.raw(self.unknown_fields)
+    w.done()
+  }
+}
+
+fn decode_value(data: Bytes) -> Value! {
+  var m = Value()
+  for f in protobuf.fields(data) {
+    match f.number {
+      1 -> {
+        if f.wire == protobuf.VARINT {
+          m.kind = ValueKindNullValue(null_value_from_number(f.int32()))
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      2 -> {
+        if f.wire == protobuf.FIXED64 {
+          m.kind = ValueKindNumberValue(f.double())
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      3 -> {
+        if f.wire == protobuf.LENGTH {
+          m.kind = ValueKindStringValue(f.string())
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      4 -> {
+        if f.wire == protobuf.VARINT {
+          m.kind = ValueKindBoolValue(f.bool())
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      5 -> {
+        if f.wire == protobuf.LENGTH {
+          m.kind = ValueKindStructValue(decode_struct(f.bytes()))
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      6 -> {
+        if f.wire == protobuf.LENGTH {
+          m.kind = ValueKindListValue(decode_list_value(f.bytes()))
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      _ -> {
+        m.unknown_fields = m.unknown_fields + f.raw()
+      }
+    }
+  }
+  m
+}
+
+// message google.protobuf.ListValue
+type ListValue {
+  values: List[Value] = []
+  // Fields this .proto file doesn't know, kept to be written back.
+  unknown_fields: Bytes = "".to_bytes()
+
+  fn encode(self) -> Bytes {
+    var w = protobuf.writer()
+    for x in self.values {
+      w.message(1, x.encode())
+    }
+    w.raw(self.unknown_fields)
+    w.done()
+  }
+}
+
+fn decode_list_value(data: Bytes) -> ListValue! {
+  var m = ListValue()
+  for f in protobuf.fields(data) {
+    match f.number {
+      1 -> {
+        if f.wire == protobuf.LENGTH {
+          m.values.push(decode_value(f.bytes()))
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      _ -> {
+        m.unknown_fields = m.unknown_fields + f.raw()
+      }
+    }
+  }
+  m
+}
+
+/*
+  google/protobuf/struct.proto's descriptor (a serialized
+  google.protobuf.FileDescriptorProto), for gRPC reflection:
+  `grpc.server().reflection([file_descriptor()])`.
+*/
+fn file_descriptor() -> Bytes {
+  base64.decode(
+    "Chxnb29nbGUvcHJvdG9idWYvc3RydWN0LnByb3RvEg9nb29nbGUucHJvdG9idWYimAEKBlN0cnVj" +
+    "dBI7CgZmaWVsZHMYASADKAsyIy5nb29nbGUucHJvdG9idWYuU3RydWN0LkZpZWxkc0VudHJ5UgZm" +
+    "aWVsZHMaUQoLRmllbGRzRW50cnkSEAoDa2V5GAEgASgJUgNrZXkSLAoFdmFsdWUYAiABKAsyFi5n" +
+    "b29nbGUucHJvdG9idWYuVmFsdWVSBXZhbHVlOgI4ASKyAgoFVmFsdWUSOwoKbnVsbF92YWx1ZRgB" +
+    "IAEoDjIaLmdvb2dsZS5wcm90b2J1Zi5OdWxsVmFsdWVIAFIJbnVsbFZhbHVlEiMKDG51bWJlcl92" +
+    "YWx1ZRgCIAEoAUgAUgtudW1iZXJWYWx1ZRIjCgxzdHJpbmdfdmFsdWUYAyABKAlIAFILc3RyaW5n" +
+    "VmFsdWUSHwoKYm9vbF92YWx1ZRgEIAEoCEgAUglib29sVmFsdWUSPAoMc3RydWN0X3ZhbHVlGAUg" +
+    "ASgLMhcuZ29vZ2xlLnByb3RvYnVmLlN0cnVjdEgAUgtzdHJ1Y3RWYWx1ZRI7CgpsaXN0X3ZhbHVl" +
+    "GAYgASgLMhouZ29vZ2xlLnByb3RvYnVmLkxpc3RWYWx1ZUgAUglsaXN0VmFsdWVCBgoEa2luZCI7" +
+    "CglMaXN0VmFsdWUSLgoGdmFsdWVzGAEgAygLMhYuZ29vZ2xlLnByb3RvYnVmLlZhbHVlUgZ2YWx1" +
+    "ZXMqGwoJTnVsbFZhbHVlEg4KCk5VTExfVkFMVUUQAGIGcHJvdG8z"
+  ) ?? "".to_bytes()
+}

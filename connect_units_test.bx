@@ -1,0 +1,166 @@
+/*
+  Connect's small parts, one at a time: its codes and HTTP statuses, its
+  error JSON, content types, queries, codecs, and the settings that turn
+  Connect, gRPC-Web, JSON and HTTP/1.1 on.
+*/
+
+import base64
+import fs
+import grpc
+import h1
+import protobuf
+
+fn types() -> protobuf.Registry! {
+  protobuf.registry([fs.read_bytes("testdata/connect/shop.desc")?])
+}
+
+fn test_codes_names_and_http_statuses() -> ! {
+  // Every code: its name, back, and its HTTP status.
+  var statuses: List[String] = []
+  for c in 0..17 {
+    assert_eq(grpc.connect_code(grpc.connect_name(c)), if c == 0 { grpc.UNKNOWN } else { c })
+    statuses.push("{grpc.http_status(c)}")
+  }
+  assert_eq(statuses.join(","), "500,499,500,400,504,404,409,403,429,400,409,400,501,500,503,500,401")
+  assert_eq(grpc.connect_name(99), "unknown")
+  assert_eq(grpc.connect_code("teapot"), grpc.UNKNOWN)
+
+  // An HTTP status without a Connect error says what it can.
+  var codes: List[String] = []
+  for st in [400, 401, 403, 404, 429, 502, 503, 504, 418] {
+    codes.push("{grpc.connect_http_code(st)}")
+  }
+  assert_eq(codes.join(","), "13,16,7,12,14,14,14,14,2")
+
+  // HTTP/1.1's reason phrases.
+  var reasons: List[String] = []
+  for st in [100, 200, 400, 401, 403, 404, 405, 408, 409, 412, 413, 415, 429, 431, 499, 500, 501, 502, 503, 504, 505, 299] {
+    reasons.push(h1.reason(st))
+  }
+  assert_eq(reasons.join("|"), "Continue|OK|Bad Request|Unauthorized|Forbidden|Not Found|Method Not Allowed|Request Timeout|Conflict|Precondition Failed|Content Too Large|Unsupported Media Type|Too Many Requests|Request Header Fields Too Large|Client Closed Request|Internal Server Error|Not Implemented|Bad Gateway|Service Unavailable|Gateway Timeout|HTTP Version Not Supported|Status 299")
+}
+
+fn test_error_json_both_ways() -> ! {
+  // No details, broken details, an Any without a type URL's slash.
+  assert_eq(grpc.connect_error_json(grpc.NOT_FOUND, "", ""), "\{\"code\":\"not_found\"\}")
+  assert_eq(grpc.connect_error_json(grpc.NOT_FOUND, "gone", base64.encode(Bytes.from_list([0]) ?? "".to_bytes())), "\{\"code\":\"not_found\",\"message\":\"gone\"\}")
+  var any = protobuf.writer()
+  any.string(1, "shop.v1.Got")
+  any.bytes(2, "hi".to_bytes())
+  var st = protobuf.writer()
+  st.int(1, 5)
+  st.bytes(3, any.done())
+  st.int(3, 7)
+  var broken_any = protobuf.writer()
+  broken_any.bytes(3, Bytes.from_list([255]) ?? "".to_bytes())
+  assert_eq(grpc.details_json(base64.encode(st.done())), "\{\"type\":\"shop.v1.Got\",\"value\":\"aGk\"\}")
+  assert_eq(grpc.details_json(base64.encode(broken_any.done())), "")
+
+  // Reading: not an object, a code that isn't text, an unknown one.
+  let doc = protobuf.parse_json("[1, \{\"code\": 5, \"message\": 7\}, \{\"code\": \"teapot\", \"details\": [\{\}]\}]")?
+  let kids = doc.node(doc.root()).kids
+  match grpc.read_connect_error(doc, kids[0], grpc.UNKNOWN) {
+    some(_) -> panic("a number read as an error")
+    none -> {}
+  }
+  let five = grpc.read_connect_error(doc, kids[1], grpc.INTERNAL) ?? panic("no error")
+  assert_eq("{five.code} {five.text}", "13 ")
+  let tea = grpc.read_connect_error(doc, kids[2], grpc.UNAVAILABLE) ?? panic("no error")
+  assert_eq(tea.code, grpc.UNAVAILABLE)
+  assert_eq(tea.details != "", true)
+
+  // Metadata as JSON, and back.
+  assert_eq(grpc.metadata_json(["x-a", "1", "x-a", "2", "x-b", "3"]), "\{\"x-a\":[\"1\",\"2\"],\"x-b\":[\"3\"]\}")
+  let m = protobuf.parse_json("\{\"X-A\": [\"1\", \"2\"]\}")?
+  assert_eq(grpc.metadata_from_json(m, m.root()).join(","), "x-a,1,x-a,2")
+  assert_eq(grpc.end_json(grpc.OK, "", "", []), "\{\}")
+}
+
+fn test_content_types_and_queries() -> ! {
+  let c = grpc.CONNECT
+  let w = grpc.GRPC_WEB
+  let g = grpc.GRPC
+  var got: List[String] = []
+  for x in [
+    grpc.content_type_code(c, "application/proto", false, false),
+    grpc.content_type_code(c, "application/json", false, false),
+    grpc.content_type_code(c, "text/html", false, false),
+    grpc.content_type_code(c, "application/connect+json", false, true),
+    grpc.content_type_code(c, "application/json; charset=latin1", true, false),
+    grpc.content_type_code(w, "application/grpc-web+json", false, false),
+    grpc.content_type_code(w, "application/grpc", false, false),
+    grpc.content_type_code(g, "application/grpc-web", false, false),
+    grpc.content_type_code(g, "application/grpc", true, false),
+    grpc.content_type_code(g, "application/grpc+json", true, false),
+  ] {
+    got.push("{x}")
+  }
+  assert_eq(got.join(","), "0,13,2,13,13,13,2,2,13,0")
+  assert_eq(grpc.media_type(" Application/JSON ; charset=utf-8"), "application/json")
+  assert_eq(grpc.charset_ok("application/json; foo; charset=utf8"), true)
+
+  assert_eq(grpc.query_pairs("a=1&b&&c=x+y%21").join("|"), "a|1|b||c|x y!")
+  assert_eq(grpc.query_escape("Lévis \{1\}~-_."), "L%C3%A9vis%20%7B1%7D~-_.")
+  assert_eq(grpc.read_trailer_block("grpc-status: 0\r\nbroken\r\nX-A: b\r\n".to_bytes()).join(","), "grpc-status,0,x-a,b")
+}
+
+fn test_codecs() -> ! {
+  let r = types()?
+  // JSON without a registry can't be spoken; proto can.
+  match grpc.codec_for(true, none, "/shop.v1.Shop/Get") {
+    some(_) -> panic("JSON without types")
+    none -> {}
+  }
+  match grpc.codec_for(true, r, "/shop.v1.Shop/Nope") {
+    some(_) -> panic("JSON for a method it doesn't know")
+    none -> {}
+  }
+  let plain = grpc.codec_for(false, r, "/shop.v1.Shop/Nope") ?? panic("no codec")
+  assert_eq(plain.name(), "proto")
+  let bare = grpc.codec_for(false, none, "/x/y") ?? panic("no codec")
+  assert_eq((bare.out("x", "hi".to_bytes())?).to_string() ?? "", "hi")
+
+  // JSON with types it doesn't have, or no registry, passes as it is.
+  let lost = grpc.Codec(json: true)
+  assert_eq((lost.out("x", "hi".to_bytes())?).to_string() ?? "", "hi")
+  assert_eq((lost.back("x", "hi".to_bytes())?).to_string() ?? "", "hi")
+  let json = grpc.codec_for(true, r, "/shop.v1.Shop/Get") ?? panic("no codec")
+  assert_eq(json.name(), "json")
+  match json.back(json.input, Bytes.from_list([255]) ?? "".to_bytes()) {
+    ok(_) -> panic("bytes that aren't text read as JSON")
+    err(e) -> assert_eq(e.message, "a JSON message that isn't UTF-8 text")
+  }
+}
+
+fn test_settings_for_protocols() -> ! {
+  // Mistakes, said when connecting.
+  match grpc.dial("localhost:1").protocol(7).connect() {
+    ok(_) -> panic("it connected")
+    err(e) -> assert_eq(e.message, "protocol takes grpc.GRPC, grpc.GRPC_WEB or grpc.CONNECT, not 7")
+  }
+  match grpc.dial("localhost:1").json().connect() {
+    ok(_) -> panic("it connected")
+    err(e) -> assert_eq(e.message, "json() needs registry(...): the .proto files' types")
+  }
+  match grpc.dial("localhost:1").http1().connect() {
+    ok(_) -> panic("it connected")
+    err(e) -> assert_eq(e.message.starts_with("gRPC needs HTTP/2"), true)
+  }
+  // Each setting, kept.
+  let d = grpc.dial("localhost:1").protocol(grpc.CONNECT).http1().max_idle_connections(3).http_get().max_get_url(900).compress_min(64)
+  assert_eq("{d.pool_limit} {d.get_on} {d.get_limit} {d.gzip_min} {d.use_http1}", "3 true 900 64 true")
+  let s = grpc.server().compress_min(128).http1_idle(5).http1_head_limits(6, 7)
+  assert_eq("{s.gzip_min} {s.h1_idle} {s.h1_head_ms} {s.h1_head_limit}", "128 5 6 7")
+
+  // A Canceller, cancelled twice, says so.
+  let stop = grpc.canceller()
+  assert_eq(stop.cancelled(), false)
+  stop.cancel()
+  stop.cancel()
+  assert_eq(stop.cancelled(), true)
+
+  // Failures without metadata have none.
+  grpc.failure(grpc.NOT_FOUND, "x", "") catch e {
+    assert_eq(grpc.headers_of(e).len(), 0)
+  }
+}

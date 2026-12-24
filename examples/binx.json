@@ -1,0 +1,13 @@
+{
+  "name": "examples",
+  "license": "Apache-2.0",
+  "dependencies": {
+    "grpc": "..",
+    "protobuf": "github.com/binx-packages/protobuf@main"
+  },
+  "permissions": {
+    "grpc": [
+      "network"
+    ]
+  }
+}

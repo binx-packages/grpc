@@ -1,5 +1,7 @@
 {
   "name": "grpc",
   "license": "Apache-2.0",
-  "dependencies": {}
+  "dependencies": {
+    "protobuf": "github.com/binx-packages/protobuf@main"
+  }
 }

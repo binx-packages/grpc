@@ -1,0 +1,2229 @@
+/*
+  Written by `binx protoc` from connectrpc/conformance/v1/service.proto. Don't change it here: change the
+  .proto file, then run `binx protoc` again.
+*/
+
+import base64
+import grpc
+import protobuf
+import any_pb
+import config_pb
+
+// enum connectrpc.conformance.v1.WebSocketMessageType
+enum WebSocketMessageType {
+  WebSocketMessageTypeUnspecified
+  WebSocketMessageTypeText
+  WebSocketMessageTypeBinary
+  // A number this .proto file doesn't list (a newer one may).
+  WebSocketMessageTypeUnlisted(number: Int)
+
+  fn number(self) -> Int {
+    match self {
+      WebSocketMessageTypeUnspecified -> 0
+      WebSocketMessageTypeText -> 1
+      WebSocketMessageTypeBinary -> 2
+      WebSocketMessageTypeUnlisted(n) -> n
+    }
+  }
+}
+
+fn web_socket_message_type_from_number(n: Int) -> WebSocketMessageType {
+  match n {
+    0 -> WebSocketMessageTypeUnspecified
+    1 -> WebSocketMessageTypeText
+    2 -> WebSocketMessageTypeBinary
+    _ -> WebSocketMessageTypeUnlisted(n)
+  }
+}
+
+// message connectrpc.conformance.v1.UnaryResponseDefinition
+enum UnaryResponseDefinitionResponse {
+  UnaryResponseDefinitionResponseResponseData(value: Bytes)
+  UnaryResponseDefinitionResponseError(value: Error_)
+}
+
+type UnaryResponseDefinition {
+  response_headers: List[Header] = []
+  response: UnaryResponseDefinitionResponse? = none
+  response_trailers: List[Header] = []
+  response_delay_ms: Int = 0
+  raw_response: RawHTTPResponse? = none
+  raw_websocket_response: RawWebSocketResponse? = none
+  // Fields this .proto file doesn't know, kept to be written back.
+  unknown_fields: Bytes = "".to_bytes()
+
+  fn encode(self) -> Bytes {
+    var w = protobuf.writer()
+    for x in self.response_headers {
+      w.message(1, x.encode())
+    }
+    match self.response {
+      some(chosen) -> {
+        match chosen {
+          UnaryResponseDefinitionResponseResponseData(x) -> {
+            w.bytes(2, x)
+          }
+          UnaryResponseDefinitionResponseError(x) -> {
+            w.message(3, x.encode())
+          }
+        }
+      }
+      none -> {}
+    }
+    for x in self.response_trailers {
+      w.message(4, x.encode())
+    }
+    match self.raw_response {
+      some(x) -> {
+        w.message(5, x.encode())
+      }
+      none -> {}
+    }
+    if self.response_delay_ms != 0 {
+      w.int(6, self.response_delay_ms)
+    }
+    match self.raw_websocket_response {
+      some(x) -> {
+        w.message(7, x.encode())
+      }
+      none -> {}
+    }
+    w.raw(self.unknown_fields)
+    w.done()
+  }
+}
+
+fn decode_unary_response_definition(data: Bytes) -> UnaryResponseDefinition! {
+  var m = UnaryResponseDefinition()
+  for f in protobuf.fields(data) {
+    match f.number {
+      1 -> {
+        if f.wire == protobuf.LENGTH {
+          m.response_headers.push(decode_header(f.bytes()))
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      2 -> {
+        if f.wire == protobuf.LENGTH {
+          m.response = UnaryResponseDefinitionResponseResponseData(f.bytes())
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      3 -> {
+        if f.wire == protobuf.LENGTH {
+          m.response = UnaryResponseDefinitionResponseError(decode_error_(f.bytes()))
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      4 -> {
+        if f.wire == protobuf.LENGTH {
+          m.response_trailers.push(decode_header(f.bytes()))
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      6 -> {
+        if f.wire == protobuf.VARINT {
+          m.response_delay_ms = f.uint32()
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      5 -> {
+        if f.wire == protobuf.LENGTH {
+          match m.raw_response {
+            some(prev) -> {
+              m.raw_response = decode_raw_h_t_t_p_response(prev.encode() + f.bytes())
+            }
+            none -> {
+              m.raw_response = decode_raw_h_t_t_p_response(f.bytes())
+            }
+          }
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      7 -> {
+        if f.wire == protobuf.LENGTH {
+          match m.raw_websocket_response {
+            some(prev) -> {
+              m.raw_websocket_response = decode_raw_web_socket_response(prev.encode() + f.bytes())
+            }
+            none -> {
+              m.raw_websocket_response = decode_raw_web_socket_response(f.bytes())
+            }
+          }
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      _ -> {
+        m.unknown_fields = m.unknown_fields + f.raw()
+      }
+    }
+  }
+  m
+}
+
+// message connectrpc.conformance.v1.StreamResponseDefinition
+type StreamResponseDefinition {
+  response_headers: List[Header] = []
+  response_data: List[Bytes] = []
+  response_delay_ms: Int = 0
+  error: Error_? = none
+  response_trailers: List[Header] = []
+  raw_response: RawHTTPResponse? = none
+  raw_websocket_response: RawWebSocketResponse? = none
+  // Fields this .proto file doesn't know, kept to be written back.
+  unknown_fields: Bytes = "".to_bytes()
+
+  fn encode(self) -> Bytes {
+    var w = protobuf.writer()
+    for x in self.response_headers {
+      w.message(1, x.encode())
+    }
+    for x in self.response_data {
+      w.bytes(2, x)
+    }
+    if self.response_delay_ms != 0 {
+      w.int(3, self.response_delay_ms)
+    }
+    match self.error {
+      some(x) -> {
+        w.message(4, x.encode())
+      }
+      none -> {}
+    }
+    for x in self.response_trailers {
+      w.message(5, x.encode())
+    }
+    match self.raw_response {
+      some(x) -> {
+        w.message(6, x.encode())
+      }
+      none -> {}
+    }
+    match self.raw_websocket_response {
+      some(x) -> {
+        w.message(7, x.encode())
+      }
+      none -> {}
+    }
+    w.raw(self.unknown_fields)
+    w.done()
+  }
+}
+
+fn decode_stream_response_definition(data: Bytes) -> StreamResponseDefinition! {
+  var m = StreamResponseDefinition()
+  for f in protobuf.fields(data) {
+    match f.number {
+      1 -> {
+        if f.wire == protobuf.LENGTH {
+          m.response_headers.push(decode_header(f.bytes()))
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      2 -> {
+        if f.wire == protobuf.LENGTH {
+          m.response_data.push(f.bytes())
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      3 -> {
+        if f.wire == protobuf.VARINT {
+          m.response_delay_ms = f.uint32()
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      4 -> {
+        if f.wire == protobuf.LENGTH {
+          match m.error {
+            some(prev) -> {
+              m.error = decode_error_(prev.encode() + f.bytes())
+            }
+            none -> {
+              m.error = decode_error_(f.bytes())
+            }
+          }
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      5 -> {
+        if f.wire == protobuf.LENGTH {
+          m.response_trailers.push(decode_header(f.bytes()))
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      6 -> {
+        if f.wire == protobuf.LENGTH {
+          match m.raw_response {
+            some(prev) -> {
+              m.raw_response = decode_raw_h_t_t_p_response(prev.encode() + f.bytes())
+            }
+            none -> {
+              m.raw_response = decode_raw_h_t_t_p_response(f.bytes())
+            }
+          }
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      7 -> {
+        if f.wire == protobuf.LENGTH {
+          match m.raw_websocket_response {
+            some(prev) -> {
+              m.raw_websocket_response = decode_raw_web_socket_response(prev.encode() + f.bytes())
+            }
+            none -> {
+              m.raw_websocket_response = decode_raw_web_socket_response(f.bytes())
+            }
+          }
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      _ -> {
+        m.unknown_fields = m.unknown_fields + f.raw()
+      }
+    }
+  }
+  m
+}
+
+// message connectrpc.conformance.v1.UnaryRequest
+type UnaryRequest {
+  response_definition: UnaryResponseDefinition? = none
+  request_data: Bytes = "".to_bytes()
+  // Fields this .proto file doesn't know, kept to be written back.
+  unknown_fields: Bytes = "".to_bytes()
+
+  fn encode(self) -> Bytes {
+    var w = protobuf.writer()
+    match self.response_definition {
+      some(x) -> {
+        w.message(1, x.encode())
+      }
+      none -> {}
+    }
+    if self.request_data.len() > 0 {
+      w.bytes(2, self.request_data)
+    }
+    w.raw(self.unknown_fields)
+    w.done()
+  }
+}
+
+fn decode_unary_request(data: Bytes) -> UnaryRequest! {
+  var m = UnaryRequest()
+  for f in protobuf.fields(data) {
+    match f.number {
+      1 -> {
+        if f.wire == protobuf.LENGTH {
+          match m.response_definition {
+            some(prev) -> {
+              m.response_definition = decode_unary_response_definition(prev.encode() + f.bytes())
+            }
+            none -> {
+              m.response_definition = decode_unary_response_definition(f.bytes())
+            }
+          }
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      2 -> {
+        if f.wire == protobuf.LENGTH {
+          m.request_data = f.bytes()
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      _ -> {
+        m.unknown_fields = m.unknown_fields + f.raw()
+      }
+    }
+  }
+  m
+}
+
+// message connectrpc.conformance.v1.UnaryResponse
+type UnaryResponse {
+  payload: ConformancePayload? = none
+  // Fields this .proto file doesn't know, kept to be written back.
+  unknown_fields: Bytes = "".to_bytes()
+
+  fn encode(self) -> Bytes {
+    var w = protobuf.writer()
+    match self.payload {
+      some(x) -> {
+        w.message(1, x.encode())
+      }
+      none -> {}
+    }
+    w.raw(self.unknown_fields)
+    w.done()
+  }
+}
+
+fn decode_unary_response(data: Bytes) -> UnaryResponse! {
+  var m = UnaryResponse()
+  for f in protobuf.fields(data) {
+    match f.number {
+      1 -> {
+        if f.wire == protobuf.LENGTH {
+          match m.payload {
+            some(prev) -> {
+              m.payload = decode_conformance_payload(prev.encode() + f.bytes())
+            }
+            none -> {
+              m.payload = decode_conformance_payload(f.bytes())
+            }
+          }
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      _ -> {
+        m.unknown_fields = m.unknown_fields + f.raw()
+      }
+    }
+  }
+  m
+}
+
+// message connectrpc.conformance.v1.IdempotentUnaryRequest
+type IdempotentUnaryRequest {
+  response_definition: UnaryResponseDefinition? = none
+  request_data: Bytes = "".to_bytes()
+  // Fields this .proto file doesn't know, kept to be written back.
+  unknown_fields: Bytes = "".to_bytes()
+
+  fn encode(self) -> Bytes {
+    var w = protobuf.writer()
+    match self.response_definition {
+      some(x) -> {
+        w.message(1, x.encode())
+      }
+      none -> {}
+    }
+    if self.request_data.len() > 0 {
+      w.bytes(2, self.request_data)
+    }
+    w.raw(self.unknown_fields)
+    w.done()
+  }
+}
+
+fn decode_idempotent_unary_request(data: Bytes) -> IdempotentUnaryRequest! {
+  var m = IdempotentUnaryRequest()
+  for f in protobuf.fields(data) {
+    match f.number {
+      1 -> {
+        if f.wire == protobuf.LENGTH {
+          match m.response_definition {
+            some(prev) -> {
+              m.response_definition = decode_unary_response_definition(prev.encode() + f.bytes())
+            }
+            none -> {
+              m.response_definition = decode_unary_response_definition(f.bytes())
+            }
+          }
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      2 -> {
+        if f.wire == protobuf.LENGTH {
+          m.request_data = f.bytes()
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      _ -> {
+        m.unknown_fields = m.unknown_fields + f.raw()
+      }
+    }
+  }
+  m
+}
+
+// message connectrpc.conformance.v1.IdempotentUnaryResponse
+type IdempotentUnaryResponse {
+  payload: ConformancePayload? = none
+  // Fields this .proto file doesn't know, kept to be written back.
+  unknown_fields: Bytes = "".to_bytes()
+
+  fn encode(self) -> Bytes {
+    var w = protobuf.writer()
+    match self.payload {
+      some(x) -> {
+        w.message(1, x.encode())
+      }
+      none -> {}
+    }
+    w.raw(self.unknown_fields)
+    w.done()
+  }
+}
+
+fn decode_idempotent_unary_response(data: Bytes) -> IdempotentUnaryResponse! {
+  var m = IdempotentUnaryResponse()
+  for f in protobuf.fields(data) {
+    match f.number {
+      1 -> {
+        if f.wire == protobuf.LENGTH {
+          match m.payload {
+            some(prev) -> {
+              m.payload = decode_conformance_payload(prev.encode() + f.bytes())
+            }
+            none -> {
+              m.payload = decode_conformance_payload(f.bytes())
+            }
+          }
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      _ -> {
+        m.unknown_fields = m.unknown_fields + f.raw()
+      }
+    }
+  }
+  m
+}
+
+// message connectrpc.conformance.v1.ServerStreamRequest
+type ServerStreamRequest {
+  response_definition: StreamResponseDefinition? = none
+  request_data: Bytes = "".to_bytes()
+  // Fields this .proto file doesn't know, kept to be written back.
+  unknown_fields: Bytes = "".to_bytes()
+
+  fn encode(self) -> Bytes {
+    var w = protobuf.writer()
+    match self.response_definition {
+      some(x) -> {
+        w.message(1, x.encode())
+      }
+      none -> {}
+    }
+    if self.request_data.len() > 0 {
+      w.bytes(2, self.request_data)
+    }
+    w.raw(self.unknown_fields)
+    w.done()
+  }
+}
+
+fn decode_server_stream_request(data: Bytes) -> ServerStreamRequest! {
+  var m = ServerStreamRequest()
+  for f in protobuf.fields(data) {
+    match f.number {
+      1 -> {
+        if f.wire == protobuf.LENGTH {
+          match m.response_definition {
+            some(prev) -> {
+              m.response_definition = decode_stream_response_definition(prev.encode() + f.bytes())
+            }
+            none -> {
+              m.response_definition = decode_stream_response_definition(f.bytes())
+            }
+          }
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      2 -> {
+        if f.wire == protobuf.LENGTH {
+          m.request_data = f.bytes()
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      _ -> {
+        m.unknown_fields = m.unknown_fields + f.raw()
+      }
+    }
+  }
+  m
+}
+
+// message connectrpc.conformance.v1.ServerStreamResponse
+type ServerStreamResponse {
+  payload: ConformancePayload? = none
+  // Fields this .proto file doesn't know, kept to be written back.
+  unknown_fields: Bytes = "".to_bytes()
+
+  fn encode(self) -> Bytes {
+    var w = protobuf.writer()
+    match self.payload {
+      some(x) -> {
+        w.message(1, x.encode())
+      }
+      none -> {}
+    }
+    w.raw(self.unknown_fields)
+    w.done()
+  }
+}
+
+fn decode_server_stream_response(data: Bytes) -> ServerStreamResponse! {
+  var m = ServerStreamResponse()
+  for f in protobuf.fields(data) {
+    match f.number {
+      1 -> {
+        if f.wire == protobuf.LENGTH {
+          match m.payload {
+            some(prev) -> {
+              m.payload = decode_conformance_payload(prev.encode() + f.bytes())
+            }
+            none -> {
+              m.payload = decode_conformance_payload(f.bytes())
+            }
+          }
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      _ -> {
+        m.unknown_fields = m.unknown_fields + f.raw()
+      }
+    }
+  }
+  m
+}
+
+// message connectrpc.conformance.v1.ClientStreamRequest
+type ClientStreamRequest {
+  response_definition: UnaryResponseDefinition? = none
+  request_data: Bytes = "".to_bytes()
+  // Fields this .proto file doesn't know, kept to be written back.
+  unknown_fields: Bytes = "".to_bytes()
+
+  fn encode(self) -> Bytes {
+    var w = protobuf.writer()
+    match self.response_definition {
+      some(x) -> {
+        w.message(1, x.encode())
+      }
+      none -> {}
+    }
+    if self.request_data.len() > 0 {
+      w.bytes(2, self.request_data)
+    }
+    w.raw(self.unknown_fields)
+    w.done()
+  }
+}
+
+fn decode_client_stream_request(data: Bytes) -> ClientStreamRequest! {
+  var m = ClientStreamRequest()
+  for f in protobuf.fields(data) {
+    match f.number {
+      1 -> {
+        if f.wire == protobuf.LENGTH {
+          match m.response_definition {
+            some(prev) -> {
+              m.response_definition = decode_unary_response_definition(prev.encode() + f.bytes())
+            }
+            none -> {
+              m.response_definition = decode_unary_response_definition(f.bytes())
+            }
+          }
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      2 -> {
+        if f.wire == protobuf.LENGTH {
+          m.request_data = f.bytes()
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      _ -> {
+        m.unknown_fields = m.unknown_fields + f.raw()
+      }
+    }
+  }
+  m
+}
+
+// message connectrpc.conformance.v1.ClientStreamResponse
+type ClientStreamResponse {
+  payload: ConformancePayload? = none
+  // Fields this .proto file doesn't know, kept to be written back.
+  unknown_fields: Bytes = "".to_bytes()
+
+  fn encode(self) -> Bytes {
+    var w = protobuf.writer()
+    match self.payload {
+      some(x) -> {
+        w.message(1, x.encode())
+      }
+      none -> {}
+    }
+    w.raw(self.unknown_fields)
+    w.done()
+  }
+}
+
+fn decode_client_stream_response(data: Bytes) -> ClientStreamResponse! {
+  var m = ClientStreamResponse()
+  for f in protobuf.fields(data) {
+    match f.number {
+      1 -> {
+        if f.wire == protobuf.LENGTH {
+          match m.payload {
+            some(prev) -> {
+              m.payload = decode_conformance_payload(prev.encode() + f.bytes())
+            }
+            none -> {
+              m.payload = decode_conformance_payload(f.bytes())
+            }
+          }
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      _ -> {
+        m.unknown_fields = m.unknown_fields + f.raw()
+      }
+    }
+  }
+  m
+}
+
+// message connectrpc.conformance.v1.BidiStreamRequest
+type BidiStreamRequest {
+  response_definition: StreamResponseDefinition? = none
+  full_duplex: Bool = false
+  request_data: Bytes = "".to_bytes()
+  // Fields this .proto file doesn't know, kept to be written back.
+  unknown_fields: Bytes = "".to_bytes()
+
+  fn encode(self) -> Bytes {
+    var w = protobuf.writer()
+    match self.response_definition {
+      some(x) -> {
+        w.message(1, x.encode())
+      }
+      none -> {}
+    }
+    if self.full_duplex {
+      w.bool(2, self.full_duplex)
+    }
+    if self.request_data.len() > 0 {
+      w.bytes(3, self.request_data)
+    }
+    w.raw(self.unknown_fields)
+    w.done()
+  }
+}
+
+fn decode_bidi_stream_request(data: Bytes) -> BidiStreamRequest! {
+  var m = BidiStreamRequest()
+  for f in protobuf.fields(data) {
+    match f.number {
+      1 -> {
+        if f.wire == protobuf.LENGTH {
+          match m.response_definition {
+            some(prev) -> {
+              m.response_definition = decode_stream_response_definition(prev.encode() + f.bytes())
+            }
+            none -> {
+              m.response_definition = decode_stream_response_definition(f.bytes())
+            }
+          }
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      2 -> {
+        if f.wire == protobuf.VARINT {
+          m.full_duplex = f.bool()
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      3 -> {
+        if f.wire == protobuf.LENGTH {
+          m.request_data = f.bytes()
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      _ -> {
+        m.unknown_fields = m.unknown_fields + f.raw()
+      }
+    }
+  }
+  m
+}
+
+// message connectrpc.conformance.v1.BidiStreamResponse
+type BidiStreamResponse {
+  payload: ConformancePayload? = none
+  // Fields this .proto file doesn't know, kept to be written back.
+  unknown_fields: Bytes = "".to_bytes()
+
+  fn encode(self) -> Bytes {
+    var w = protobuf.writer()
+    match self.payload {
+      some(x) -> {
+        w.message(1, x.encode())
+      }
+      none -> {}
+    }
+    w.raw(self.unknown_fields)
+    w.done()
+  }
+}
+
+fn decode_bidi_stream_response(data: Bytes) -> BidiStreamResponse! {
+  var m = BidiStreamResponse()
+  for f in protobuf.fields(data) {
+    match f.number {
+      1 -> {
+        if f.wire == protobuf.LENGTH {
+          match m.payload {
+            some(prev) -> {
+              m.payload = decode_conformance_payload(prev.encode() + f.bytes())
+            }
+            none -> {
+              m.payload = decode_conformance_payload(f.bytes())
+            }
+          }
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      _ -> {
+        m.unknown_fields = m.unknown_fields + f.raw()
+      }
+    }
+  }
+  m
+}
+
+// message connectrpc.conformance.v1.UnimplementedRequest
+type UnimplementedRequest {
+  // Fields this .proto file doesn't know, kept to be written back.
+  unknown_fields: Bytes = "".to_bytes()
+
+  fn encode(self) -> Bytes {
+    var w = protobuf.writer()
+    w.raw(self.unknown_fields)
+    w.done()
+  }
+}
+
+fn decode_unimplemented_request(data: Bytes) -> UnimplementedRequest! {
+  var m = UnimplementedRequest()
+  for f in protobuf.fields(data) {
+    match f.number {
+      _ -> {
+        m.unknown_fields = m.unknown_fields + f.raw()
+      }
+    }
+  }
+  m
+}
+
+// message connectrpc.conformance.v1.UnimplementedResponse
+type UnimplementedResponse {
+  // Fields this .proto file doesn't know, kept to be written back.
+  unknown_fields: Bytes = "".to_bytes()
+
+  fn encode(self) -> Bytes {
+    var w = protobuf.writer()
+    w.raw(self.unknown_fields)
+    w.done()
+  }
+}
+
+fn decode_unimplemented_response(data: Bytes) -> UnimplementedResponse! {
+  var m = UnimplementedResponse()
+  for f in protobuf.fields(data) {
+    match f.number {
+      _ -> {
+        m.unknown_fields = m.unknown_fields + f.raw()
+      }
+    }
+  }
+  m
+}
+
+// message connectrpc.conformance.v1.ConformancePayload
+type ConformancePayload {
+  data: Bytes = "".to_bytes()
+  request_info: ConformancePayloadRequestInfo? = none
+  // Fields this .proto file doesn't know, kept to be written back.
+  unknown_fields: Bytes = "".to_bytes()
+
+  fn encode(self) -> Bytes {
+    var w = protobuf.writer()
+    if self.data.len() > 0 {
+      w.bytes(1, self.data)
+    }
+    match self.request_info {
+      some(x) -> {
+        w.message(2, x.encode())
+      }
+      none -> {}
+    }
+    w.raw(self.unknown_fields)
+    w.done()
+  }
+}
+
+fn decode_conformance_payload(data: Bytes) -> ConformancePayload! {
+  var m = ConformancePayload()
+  for f in protobuf.fields(data) {
+    match f.number {
+      1 -> {
+        if f.wire == protobuf.LENGTH {
+          m.data = f.bytes()
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      2 -> {
+        if f.wire == protobuf.LENGTH {
+          match m.request_info {
+            some(prev) -> {
+              m.request_info = decode_conformance_payload_request_info(prev.encode() + f.bytes())
+            }
+            none -> {
+              m.request_info = decode_conformance_payload_request_info(f.bytes())
+            }
+          }
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      _ -> {
+        m.unknown_fields = m.unknown_fields + f.raw()
+      }
+    }
+  }
+  m
+}
+
+// message connectrpc.conformance.v1.ConformancePayload.RequestInfo
+type ConformancePayloadRequestInfo {
+  request_headers: List[Header] = []
+  timeout_ms: Int? = none
+  requests: List[any_pb.Any] = []
+  connect_get_info: ConformancePayloadConnectGetInfo? = none
+  // Fields this .proto file doesn't know, kept to be written back.
+  unknown_fields: Bytes = "".to_bytes()
+
+  fn encode(self) -> Bytes {
+    var w = protobuf.writer()
+    for x in self.request_headers {
+      w.message(1, x.encode())
+    }
+    match self.timeout_ms {
+      some(x) -> {
+        w.int(2, x)
+      }
+      none -> {}
+    }
+    for x in self.requests {
+      w.message(3, x.encode())
+    }
+    match self.connect_get_info {
+      some(x) -> {
+        w.message(4, x.encode())
+      }
+      none -> {}
+    }
+    w.raw(self.unknown_fields)
+    w.done()
+  }
+}
+
+fn decode_conformance_payload_request_info(data: Bytes) -> ConformancePayloadRequestInfo! {
+  var m = ConformancePayloadRequestInfo()
+  for f in protobuf.fields(data) {
+    match f.number {
+      1 -> {
+        if f.wire == protobuf.LENGTH {
+          m.request_headers.push(decode_header(f.bytes()))
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      2 -> {
+        if f.wire == protobuf.VARINT {
+          m.timeout_ms = f.int()
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      3 -> {
+        if f.wire == protobuf.LENGTH {
+          m.requests.push(any_pb.decode_any(f.bytes()))
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      4 -> {
+        if f.wire == protobuf.LENGTH {
+          match m.connect_get_info {
+            some(prev) -> {
+              m.connect_get_info = decode_conformance_payload_connect_get_info(prev.encode() + f.bytes())
+            }
+            none -> {
+              m.connect_get_info = decode_conformance_payload_connect_get_info(f.bytes())
+            }
+          }
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      _ -> {
+        m.unknown_fields = m.unknown_fields + f.raw()
+      }
+    }
+  }
+  m
+}
+
+// message connectrpc.conformance.v1.ConformancePayload.ConnectGetInfo
+type ConformancePayloadConnectGetInfo {
+  query_params: List[Header] = []
+  // Fields this .proto file doesn't know, kept to be written back.
+  unknown_fields: Bytes = "".to_bytes()
+
+  fn encode(self) -> Bytes {
+    var w = protobuf.writer()
+    for x in self.query_params {
+      w.message(1, x.encode())
+    }
+    w.raw(self.unknown_fields)
+    w.done()
+  }
+}
+
+fn decode_conformance_payload_connect_get_info(data: Bytes) -> ConformancePayloadConnectGetInfo! {
+  var m = ConformancePayloadConnectGetInfo()
+  for f in protobuf.fields(data) {
+    match f.number {
+      1 -> {
+        if f.wire == protobuf.LENGTH {
+          m.query_params.push(decode_header(f.bytes()))
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      _ -> {
+        m.unknown_fields = m.unknown_fields + f.raw()
+      }
+    }
+  }
+  m
+}
+
+// message connectrpc.conformance.v1.Error
+type Error_ {
+  code: config_pb.Code = config_pb.CodeUnspecified
+  message: String? = none
+  details: List[any_pb.Any] = []
+  // Fields this .proto file doesn't know, kept to be written back.
+  unknown_fields: Bytes = "".to_bytes()
+
+  fn encode(self) -> Bytes {
+    var w = protobuf.writer()
+    if self.code.number() != 0 {
+      w.int(1, self.code.number())
+    }
+    match self.message {
+      some(x) -> {
+        w.string(2, x)
+      }
+      none -> {}
+    }
+    for x in self.details {
+      w.message(3, x.encode())
+    }
+    w.raw(self.unknown_fields)
+    w.done()
+  }
+}
+
+fn decode_error_(data: Bytes) -> Error_! {
+  var m = Error_()
+  for f in protobuf.fields(data) {
+    match f.number {
+      1 -> {
+        if f.wire == protobuf.VARINT {
+          m.code = config_pb.code_from_number(f.int32())
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      2 -> {
+        if f.wire == protobuf.LENGTH {
+          m.message = f.string()
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      3 -> {
+        if f.wire == protobuf.LENGTH {
+          m.details.push(any_pb.decode_any(f.bytes()))
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      _ -> {
+        m.unknown_fields = m.unknown_fields + f.raw()
+      }
+    }
+  }
+  m
+}
+
+// message connectrpc.conformance.v1.Header
+type Header {
+  name: String = ""
+  value: List[String] = []
+  // Fields this .proto file doesn't know, kept to be written back.
+  unknown_fields: Bytes = "".to_bytes()
+
+  fn encode(self) -> Bytes {
+    var w = protobuf.writer()
+    if self.name != "" {
+      w.string(1, self.name)
+    }
+    for x in self.value {
+      w.string(2, x)
+    }
+    w.raw(self.unknown_fields)
+    w.done()
+  }
+}
+
+fn decode_header(data: Bytes) -> Header! {
+  var m = Header()
+  for f in protobuf.fields(data) {
+    match f.number {
+      1 -> {
+        if f.wire == protobuf.LENGTH {
+          m.name = f.string()
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      2 -> {
+        if f.wire == protobuf.LENGTH {
+          m.value.push(f.string())
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      _ -> {
+        m.unknown_fields = m.unknown_fields + f.raw()
+      }
+    }
+  }
+  m
+}
+
+// message connectrpc.conformance.v1.RawHTTPRequest
+enum RawHTTPRequestBody {
+  RawHTTPRequestBodyUnary(value: MessageContents)
+  RawHTTPRequestBodyStream(value: StreamContents)
+}
+
+type RawHTTPRequest {
+  verb: String = ""
+  uri: String = ""
+  headers: List[Header] = []
+  raw_query_params: List[Header] = []
+  encoded_query_params: List[RawHTTPRequestEncodedQueryParam] = []
+  body: RawHTTPRequestBody? = none
+  // Fields this .proto file doesn't know, kept to be written back.
+  unknown_fields: Bytes = "".to_bytes()
+
+  fn encode(self) -> Bytes {
+    var w = protobuf.writer()
+    if self.verb != "" {
+      w.string(1, self.verb)
+    }
+    if self.uri != "" {
+      w.string(2, self.uri)
+    }
+    for x in self.headers {
+      w.message(3, x.encode())
+    }
+    for x in self.raw_query_params {
+      w.message(4, x.encode())
+    }
+    for x in self.encoded_query_params {
+      w.message(5, x.encode())
+    }
+    match self.body {
+      some(chosen) -> {
+        match chosen {
+          RawHTTPRequestBodyUnary(x) -> {
+            w.message(6, x.encode())
+          }
+          RawHTTPRequestBodyStream(x) -> {
+            w.message(7, x.encode())
+          }
+        }
+      }
+      none -> {}
+    }
+    w.raw(self.unknown_fields)
+    w.done()
+  }
+}
+
+fn decode_raw_h_t_t_p_request(data: Bytes) -> RawHTTPRequest! {
+  var m = RawHTTPRequest()
+  for f in protobuf.fields(data) {
+    match f.number {
+      1 -> {
+        if f.wire == protobuf.LENGTH {
+          m.verb = f.string()
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      2 -> {
+        if f.wire == protobuf.LENGTH {
+          m.uri = f.string()
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      3 -> {
+        if f.wire == protobuf.LENGTH {
+          m.headers.push(decode_header(f.bytes()))
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      4 -> {
+        if f.wire == protobuf.LENGTH {
+          m.raw_query_params.push(decode_header(f.bytes()))
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      5 -> {
+        if f.wire == protobuf.LENGTH {
+          m.encoded_query_params.push(decode_raw_h_t_t_p_request_encoded_query_param(f.bytes()))
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      6 -> {
+        if f.wire == protobuf.LENGTH {
+          m.body = RawHTTPRequestBodyUnary(decode_message_contents(f.bytes()))
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      7 -> {
+        if f.wire == protobuf.LENGTH {
+          m.body = RawHTTPRequestBodyStream(decode_stream_contents(f.bytes()))
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      _ -> {
+        m.unknown_fields = m.unknown_fields + f.raw()
+      }
+    }
+  }
+  m
+}
+
+// message connectrpc.conformance.v1.RawHTTPRequest.EncodedQueryParam
+type RawHTTPRequestEncodedQueryParam {
+  name: String = ""
+  value: MessageContents? = none
+  base64_encode: Bool = false
+  // Fields this .proto file doesn't know, kept to be written back.
+  unknown_fields: Bytes = "".to_bytes()
+
+  fn encode(self) -> Bytes {
+    var w = protobuf.writer()
+    if self.name != "" {
+      w.string(1, self.name)
+    }
+    match self.value {
+      some(x) -> {
+        w.message(2, x.encode())
+      }
+      none -> {}
+    }
+    if self.base64_encode {
+      w.bool(3, self.base64_encode)
+    }
+    w.raw(self.unknown_fields)
+    w.done()
+  }
+}
+
+fn decode_raw_h_t_t_p_request_encoded_query_param(data: Bytes) -> RawHTTPRequestEncodedQueryParam! {
+  var m = RawHTTPRequestEncodedQueryParam()
+  for f in protobuf.fields(data) {
+    match f.number {
+      1 -> {
+        if f.wire == protobuf.LENGTH {
+          m.name = f.string()
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      2 -> {
+        if f.wire == protobuf.LENGTH {
+          match m.value {
+            some(prev) -> {
+              m.value = decode_message_contents(prev.encode() + f.bytes())
+            }
+            none -> {
+              m.value = decode_message_contents(f.bytes())
+            }
+          }
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      3 -> {
+        if f.wire == protobuf.VARINT {
+          m.base64_encode = f.bool()
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      _ -> {
+        m.unknown_fields = m.unknown_fields + f.raw()
+      }
+    }
+  }
+  m
+}
+
+// message connectrpc.conformance.v1.MessageContents
+enum MessageContentsData {
+  MessageContentsDataBinary(value: Bytes)
+  MessageContentsDataText(value: String)
+  MessageContentsDataBinaryMessage(value: any_pb.Any)
+}
+
+type MessageContents {
+  data: MessageContentsData? = none
+  compression: config_pb.Compression = config_pb.CompressionUnspecified
+  // Fields this .proto file doesn't know, kept to be written back.
+  unknown_fields: Bytes = "".to_bytes()
+
+  fn encode(self) -> Bytes {
+    var w = protobuf.writer()
+    match self.data {
+      some(chosen) -> {
+        match chosen {
+          MessageContentsDataBinary(x) -> {
+            w.bytes(1, x)
+          }
+          MessageContentsDataText(x) -> {
+            w.string(2, x)
+          }
+          MessageContentsDataBinaryMessage(x) -> {
+            w.message(3, x.encode())
+          }
+        }
+      }
+      none -> {}
+    }
+    if self.compression.number() != 0 {
+      w.int(4, self.compression.number())
+    }
+    w.raw(self.unknown_fields)
+    w.done()
+  }
+}
+
+fn decode_message_contents(data: Bytes) -> MessageContents! {
+  var m = MessageContents()
+  for f in protobuf.fields(data) {
+    match f.number {
+      1 -> {
+        if f.wire == protobuf.LENGTH {
+          m.data = MessageContentsDataBinary(f.bytes())
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      2 -> {
+        if f.wire == protobuf.LENGTH {
+          m.data = MessageContentsDataText(f.string())
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      3 -> {
+        if f.wire == protobuf.LENGTH {
+          m.data = MessageContentsDataBinaryMessage(any_pb.decode_any(f.bytes()))
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      4 -> {
+        if f.wire == protobuf.VARINT {
+          m.compression = config_pb.compression_from_number(f.int32())
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      _ -> {
+        m.unknown_fields = m.unknown_fields + f.raw()
+      }
+    }
+  }
+  m
+}
+
+// message connectrpc.conformance.v1.StreamContents
+type StreamContents {
+  items: List[StreamContentsStreamItem] = []
+  // Fields this .proto file doesn't know, kept to be written back.
+  unknown_fields: Bytes = "".to_bytes()
+
+  fn encode(self) -> Bytes {
+    var w = protobuf.writer()
+    for x in self.items {
+      w.message(1, x.encode())
+    }
+    w.raw(self.unknown_fields)
+    w.done()
+  }
+}
+
+fn decode_stream_contents(data: Bytes) -> StreamContents! {
+  var m = StreamContents()
+  for f in protobuf.fields(data) {
+    match f.number {
+      1 -> {
+        if f.wire == protobuf.LENGTH {
+          m.items.push(decode_stream_contents_stream_item(f.bytes()))
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      _ -> {
+        m.unknown_fields = m.unknown_fields + f.raw()
+      }
+    }
+  }
+  m
+}
+
+// message connectrpc.conformance.v1.StreamContents.StreamItem
+type StreamContentsStreamItem {
+  flags: Int = 0
+  length: Int? = none
+  payload: MessageContents? = none
+  // Fields this .proto file doesn't know, kept to be written back.
+  unknown_fields: Bytes = "".to_bytes()
+
+  fn encode(self) -> Bytes {
+    var w = protobuf.writer()
+    if self.flags != 0 {
+      w.int(1, self.flags)
+    }
+    match self.length {
+      some(x) -> {
+        w.int(2, x)
+      }
+      none -> {}
+    }
+    match self.payload {
+      some(x) -> {
+        w.message(3, x.encode())
+      }
+      none -> {}
+    }
+    w.raw(self.unknown_fields)
+    w.done()
+  }
+}
+
+fn decode_stream_contents_stream_item(data: Bytes) -> StreamContentsStreamItem! {
+  var m = StreamContentsStreamItem()
+  for f in protobuf.fields(data) {
+    match f.number {
+      1 -> {
+        if f.wire == protobuf.VARINT {
+          m.flags = f.uint32()
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      2 -> {
+        if f.wire == protobuf.VARINT {
+          m.length = f.uint32()
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      3 -> {
+        if f.wire == protobuf.LENGTH {
+          match m.payload {
+            some(prev) -> {
+              m.payload = decode_message_contents(prev.encode() + f.bytes())
+            }
+            none -> {
+              m.payload = decode_message_contents(f.bytes())
+            }
+          }
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      _ -> {
+        m.unknown_fields = m.unknown_fields + f.raw()
+      }
+    }
+  }
+  m
+}
+
+// message connectrpc.conformance.v1.RawHTTPResponse
+enum RawHTTPResponseBody {
+  RawHTTPResponseBodyUnary(value: MessageContents)
+  RawHTTPResponseBodyStream(value: StreamContents)
+}
+
+type RawHTTPResponse {
+  status_code: Int = 0
+  headers: List[Header] = []
+  body: RawHTTPResponseBody? = none
+  trailers: List[Header] = []
+  // Fields this .proto file doesn't know, kept to be written back.
+  unknown_fields: Bytes = "".to_bytes()
+
+  fn encode(self) -> Bytes {
+    var w = protobuf.writer()
+    if self.status_code != 0 {
+      w.int(1, self.status_code)
+    }
+    for x in self.headers {
+      w.message(2, x.encode())
+    }
+    match self.body {
+      some(chosen) -> {
+        match chosen {
+          RawHTTPResponseBodyUnary(x) -> {
+            w.message(3, x.encode())
+          }
+          RawHTTPResponseBodyStream(x) -> {
+            w.message(4, x.encode())
+          }
+        }
+      }
+      none -> {}
+    }
+    for x in self.trailers {
+      w.message(5, x.encode())
+    }
+    w.raw(self.unknown_fields)
+    w.done()
+  }
+}
+
+fn decode_raw_h_t_t_p_response(data: Bytes) -> RawHTTPResponse! {
+  var m = RawHTTPResponse()
+  for f in protobuf.fields(data) {
+    match f.number {
+      1 -> {
+        if f.wire == protobuf.VARINT {
+          m.status_code = f.uint32()
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      2 -> {
+        if f.wire == protobuf.LENGTH {
+          m.headers.push(decode_header(f.bytes()))
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      3 -> {
+        if f.wire == protobuf.LENGTH {
+          m.body = RawHTTPResponseBodyUnary(decode_message_contents(f.bytes()))
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      4 -> {
+        if f.wire == protobuf.LENGTH {
+          m.body = RawHTTPResponseBodyStream(decode_stream_contents(f.bytes()))
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      5 -> {
+        if f.wire == protobuf.LENGTH {
+          m.trailers.push(decode_header(f.bytes()))
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      _ -> {
+        m.unknown_fields = m.unknown_fields + f.raw()
+      }
+    }
+  }
+  m
+}
+
+// message connectrpc.conformance.v1.RawWebSocketRequest
+type RawWebSocketRequest {
+  path: String = ""
+  query_params: List[Header] = []
+  headers: List[Header] = []
+  subprotocols: List[String] = []
+  offer_context_takeover: Bool = false
+  messages: List[WebSocketMessage] = []
+  // Fields this .proto file doesn't know, kept to be written back.
+  unknown_fields: Bytes = "".to_bytes()
+
+  fn encode(self) -> Bytes {
+    var w = protobuf.writer()
+    if self.path != "" {
+      w.string(1, self.path)
+    }
+    for x in self.query_params {
+      w.message(2, x.encode())
+    }
+    for x in self.headers {
+      w.message(3, x.encode())
+    }
+    for x in self.subprotocols {
+      w.string(4, x)
+    }
+    if self.offer_context_takeover {
+      w.bool(5, self.offer_context_takeover)
+    }
+    for x in self.messages {
+      w.message(6, x.encode())
+    }
+    w.raw(self.unknown_fields)
+    w.done()
+  }
+}
+
+fn decode_raw_web_socket_request(data: Bytes) -> RawWebSocketRequest! {
+  var m = RawWebSocketRequest()
+  for f in protobuf.fields(data) {
+    match f.number {
+      1 -> {
+        if f.wire == protobuf.LENGTH {
+          m.path = f.string()
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      2 -> {
+        if f.wire == protobuf.LENGTH {
+          m.query_params.push(decode_header(f.bytes()))
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      3 -> {
+        if f.wire == protobuf.LENGTH {
+          m.headers.push(decode_header(f.bytes()))
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      4 -> {
+        if f.wire == protobuf.LENGTH {
+          m.subprotocols.push(f.string())
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      5 -> {
+        if f.wire == protobuf.VARINT {
+          m.offer_context_takeover = f.bool()
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      6 -> {
+        if f.wire == protobuf.LENGTH {
+          m.messages.push(decode_web_socket_message(f.bytes()))
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      _ -> {
+        m.unknown_fields = m.unknown_fields + f.raw()
+      }
+    }
+  }
+  m
+}
+
+// message connectrpc.conformance.v1.RawWebSocketResponse
+type RawWebSocketResponse {
+  messages: List[WebSocketMessage] = []
+  close_code: Int = 0
+  omit_close: Bool = false
+  expected_client_close_codes: List[Int] = []
+  // Fields this .proto file doesn't know, kept to be written back.
+  unknown_fields: Bytes = "".to_bytes()
+
+  fn encode(self) -> Bytes {
+    var w = protobuf.writer()
+    for x in self.messages {
+      w.message(1, x.encode())
+    }
+    if self.close_code != 0 {
+      w.int(2, self.close_code)
+    }
+    if self.omit_close {
+      w.bool(3, self.omit_close)
+    }
+    w.packed_int(4, self.expected_client_close_codes)
+    w.raw(self.unknown_fields)
+    w.done()
+  }
+}
+
+fn decode_raw_web_socket_response(data: Bytes) -> RawWebSocketResponse! {
+  var m = RawWebSocketResponse()
+  for f in protobuf.fields(data) {
+    match f.number {
+      1 -> {
+        if f.wire == protobuf.LENGTH {
+          m.messages.push(decode_web_socket_message(f.bytes()))
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      2 -> {
+        if f.wire == protobuf.VARINT {
+          m.close_code = f.uint32()
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      3 -> {
+        if f.wire == protobuf.VARINT {
+          m.omit_close = f.bool()
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      4 -> {
+        if f.wire == protobuf.VARINT or f.wire == protobuf.LENGTH {
+          for x in f.uint32s() {
+            m.expected_client_close_codes.push(x)
+          }
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      _ -> {
+        m.unknown_fields = m.unknown_fields + f.raw()
+      }
+    }
+  }
+  m
+}
+
+// message connectrpc.conformance.v1.WebSocketMessage
+type WebSocketMessage {
+  type_: WebSocketMessageType = WebSocketMessageTypeUnspecified
+  marker: String = ""
+  contents: MessageContents? = none
+  // Fields this .proto file doesn't know, kept to be written back.
+  unknown_fields: Bytes = "".to_bytes()
+
+  fn encode(self) -> Bytes {
+    var w = protobuf.writer()
+    if self.type_.number() != 0 {
+      w.int(1, self.type_.number())
+    }
+    if self.marker != "" {
+      w.string(2, self.marker)
+    }
+    match self.contents {
+      some(x) -> {
+        w.message(3, x.encode())
+      }
+      none -> {}
+    }
+    w.raw(self.unknown_fields)
+    w.done()
+  }
+}
+
+fn decode_web_socket_message(data: Bytes) -> WebSocketMessage! {
+  var m = WebSocketMessage()
+  for f in protobuf.fields(data) {
+    match f.number {
+      1 -> {
+        if f.wire == protobuf.VARINT {
+          m.type_ = web_socket_message_type_from_number(f.int32())
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      2 -> {
+        if f.wire == protobuf.LENGTH {
+          m.marker = f.string()
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      3 -> {
+        if f.wire == protobuf.LENGTH {
+          match m.contents {
+            some(prev) -> {
+              m.contents = decode_message_contents(prev.encode() + f.bytes())
+            }
+            none -> {
+              m.contents = decode_message_contents(f.bytes())
+            }
+          }
+        } else {
+          m.unknown_fields = m.unknown_fields + f.raw()
+        }
+      }
+      _ -> {
+        m.unknown_fields = m.unknown_fields + f.raw()
+      }
+    }
+  }
+  m
+}
+
+/*
+  Calls connectrpc.conformance.v1.ConformanceService on a server:
+
+    let api = conformance_service_client(grpc.connect("localhost:50051")?)
+
+  `with_timeout`, `with_metadata` and `with_call` give a copy whose calls
+  use those settings.
+*/
+type ConformanceServiceClient {
+  call: grpc.Call
+
+  fn with_timeout(self, ms: Int) -> ConformanceServiceClient {
+    ConformanceServiceClient(self.call.timeout(ms))
+  }
+
+  fn with_metadata(self, name: String, value: String) -> ConformanceServiceClient {
+    ConformanceServiceClient(self.call.metadata(name, value))
+  }
+
+  // Any of grpc.Call's settings: `api.with_call(client.compress().retry(3, [grpc.UNAVAILABLE]))`.
+  fn with_call(self, call: grpc.Call) -> ConformanceServiceClient {
+    ConformanceServiceClient(call)
+  }
+
+  fn unary(self, request: UnaryRequest) -> UnaryResponse! {
+    decode_unary_response(self.call.call("/connectrpc.conformance.v1.ConformanceService/Unary", request.encode())?)
+  }
+
+  // Sends the request; read the answers with `receive` until none.
+  fn server_stream(self, request: ServerStreamRequest) -> ConformanceServiceServerStreamStream! {
+    let s = self.call.stream("/connectrpc.conformance.v1.ConformanceService/ServerStream")?
+    s.send(request.encode())?
+    s.close_send()?
+    ConformanceServiceServerStreamStream(s)
+  }
+
+  fn client_stream(self) -> ConformanceServiceClientStreamStream! {
+    ConformanceServiceClientStreamStream(self.call.stream("/connectrpc.conformance.v1.ConformanceService/ClientStream")?)
+  }
+
+  fn bidi_stream(self) -> ConformanceServiceBidiStreamStream! {
+    ConformanceServiceBidiStreamStream(self.call.stream("/connectrpc.conformance.v1.ConformanceService/BidiStream")?)
+  }
+
+  fn unimplemented(self, request: UnimplementedRequest) -> UnimplementedResponse! {
+    decode_unimplemented_response(self.call.call("/connectrpc.conformance.v1.ConformanceService/Unimplemented", request.encode())?)
+  }
+
+  fn idempotent_unary(self, request: IdempotentUnaryRequest) -> IdempotentUnaryResponse! {
+    decode_idempotent_unary_response(self.call.call("/connectrpc.conformance.v1.ConformanceService/IdempotentUnary", request.encode())?)
+  }
+}
+
+fn conformance_service_client(c: grpc.Client) -> ConformanceServiceClient {
+  ConformanceServiceClient(c.options())
+}
+
+// connectrpc.conformance.v1.ConformanceService.ServerStream, as the client sees it.
+type ConformanceServiceServerStreamStream {
+  stream: grpc.Stream
+
+  // The next answer; none once the call ended well.
+  fn receive(self) -> ServerStreamResponse?! {
+    match self.stream.receive()? {
+      some(b) -> {
+        let m = decode_server_stream_response(b)?
+        return m
+      }
+      none -> return none
+    }
+  }
+
+  fn headers(self) -> grpc.Metadata {
+    self.stream.headers()
+  }
+
+  fn trailers(self) -> grpc.Metadata {
+    self.stream.trailers()
+  }
+
+  fn cancel(self) {
+    self.stream.cancel()
+  }
+}
+
+// connectrpc.conformance.v1.ConformanceService.ClientStream, as the client sees it.
+type ConformanceServiceClientStreamStream {
+  stream: grpc.Stream
+
+  fn send(self, message: ClientStreamRequest) -> ! {
+    self.stream.send(message.encode())?
+  }
+
+  // No more messages: the server's one answer.
+  fn close_and_receive(self) -> ClientStreamResponse! {
+    self.stream.close_send()?
+    match self.stream.receive()? {
+      some(b) -> decode_client_stream_response(b)
+      none -> Failed("the server ended the call without its answer", grpc.code(grpc.INTERNAL))
+    }
+  }
+
+  fn headers(self) -> grpc.Metadata {
+    self.stream.headers()
+  }
+
+  fn trailers(self) -> grpc.Metadata {
+    self.stream.trailers()
+  }
+
+  fn cancel(self) {
+    self.stream.cancel()
+  }
+}
+
+// connectrpc.conformance.v1.ConformanceService.BidiStream, as the client sees it.
+type ConformanceServiceBidiStreamStream {
+  stream: grpc.Stream
+
+  fn send(self, message: BidiStreamRequest) -> ! {
+    self.stream.send(message.encode())?
+  }
+
+  // No more messages from this side.
+  fn close_send(self) -> ! {
+    self.stream.close_send()?
+  }
+
+  // The next answer; none once the call ended well.
+  fn receive(self) -> BidiStreamResponse?! {
+    match self.stream.receive()? {
+      some(b) -> {
+        let m = decode_bidi_stream_response(b)?
+        return m
+      }
+      none -> return none
+    }
+  }
+
+  fn headers(self) -> grpc.Metadata {
+    self.stream.headers()
+  }
+
+  fn trailers(self) -> grpc.Metadata {
+    self.stream.trailers()
+  }
+
+  fn cancel(self) {
+    self.stream.cancel()
+  }
+}
+
+/*
+  connectrpc.conformance.v1.ConformanceService's methods, each a function, for a server:
+
+    add_conformance_service(grpc.server(), ConformanceServiceServer(...)).serve(50051)?
+*/
+type ConformanceServiceServer {
+  unary: fn(grpc.Context, UnaryRequest) -> UnaryResponse!
+  server_stream: fn(grpc.Context, ServerStreamRequest, ConformanceServiceServerStreamServerStream) -> !
+  client_stream: fn(ConformanceServiceClientStreamServerStream) -> ClientStreamResponse!
+  bidi_stream: fn(ConformanceServiceBidiStreamServerStream) -> !
+  unimplemented: fn(grpc.Context, UnimplementedRequest) -> UnimplementedResponse!
+  idempotent_unary: fn(grpc.Context, IdempotentUnaryRequest) -> IdempotentUnaryResponse!
+}
+
+fn add_conformance_service(s: grpc.Server, h: ConformanceServiceServer) -> grpc.Server {
+  let unary = h.unary
+  let server_stream = h.server_stream
+  let client_stream = h.client_stream
+  let bidi_stream = h.bidi_stream
+  let unimplemented = h.unimplemented
+  let idempotent_unary = h.idempotent_unary
+  s
+    .unary("/connectrpc.conformance.v1.ConformanceService/Unary", fn(c: grpc.Context, b: Bytes) -> Bytes! {
+    let out = unary(c, decode_unary_request(b)?)?
+    out.encode()
+  })
+    .stream("/connectrpc.conformance.v1.ConformanceService/ServerStream", fn(st: grpc.ServerStream) -> ! {
+    match st.receive()? {
+      some(b) -> server_stream(st.context, decode_server_stream_request(b)?, ConformanceServiceServerStreamServerStream(st))
+      none -> Invalid("the call has no request")
+    }
+  })
+    .stream("/connectrpc.conformance.v1.ConformanceService/ClientStream", fn(st: grpc.ServerStream) -> ! {
+    let out = client_stream(ConformanceServiceClientStreamServerStream(st))?
+    st.send(out.encode())?
+  })
+    .stream("/connectrpc.conformance.v1.ConformanceService/BidiStream", fn(st: grpc.ServerStream) -> ! {
+    bidi_stream(ConformanceServiceBidiStreamServerStream(st))?
+  })
+    .unary("/connectrpc.conformance.v1.ConformanceService/Unimplemented", fn(c: grpc.Context, b: Bytes) -> Bytes! {
+    let out = unimplemented(c, decode_unimplemented_request(b)?)?
+    out.encode()
+  })
+    .unary("/connectrpc.conformance.v1.ConformanceService/IdempotentUnary", fn(c: grpc.Context, b: Bytes) -> Bytes! {
+    let out = idempotent_unary(c, decode_idempotent_unary_request(b)?)?
+    out.encode()
+  })
+}
+
+// connectrpc.conformance.v1.ConformanceService.ServerStream, as the server sees it.
+type ConformanceServiceServerStreamServerStream {
+  stream: grpc.ServerStream
+
+  fn context(self) -> grpc.Context {
+    self.stream.context
+  }
+
+  fn send(self, message: ServerStreamResponse) -> ! {
+    self.stream.send(message.encode())?
+  }
+
+  fn send_headers(self) -> ! {
+    self.stream.send_headers()?
+  }
+
+  fn set_header(self, name: String, value: String) -> ! {
+    self.stream.set_header(name, value)?
+  }
+
+  fn set_trailer(self, name: String, value: String) -> ! {
+    self.stream.set_trailer(name, value)?
+  }
+}
+
+// connectrpc.conformance.v1.ConformanceService.ClientStream, as the server sees it.
+type ConformanceServiceClientStreamServerStream {
+  stream: grpc.ServerStream
+
+  fn context(self) -> grpc.Context {
+    self.stream.context
+  }
+
+  // The client's next message; none once it sent them all.
+  fn receive(self) -> ClientStreamRequest?! {
+    match self.stream.receive()? {
+      some(b) -> {
+        let m = decode_client_stream_request(b)?
+        return m
+      }
+      none -> return none
+    }
+  }
+
+  fn set_header(self, name: String, value: String) -> ! {
+    self.stream.set_header(name, value)?
+  }
+
+  fn set_trailer(self, name: String, value: String) -> ! {
+    self.stream.set_trailer(name, value)?
+  }
+}
+
+// connectrpc.conformance.v1.ConformanceService.BidiStream, as the server sees it.
+type ConformanceServiceBidiStreamServerStream {
+  stream: grpc.ServerStream
+
+  fn context(self) -> grpc.Context {
+    self.stream.context
+  }
+
+  // The client's next message; none once it sent them all.
+  fn receive(self) -> BidiStreamRequest?! {
+    match self.stream.receive()? {
+      some(b) -> {
+        let m = decode_bidi_stream_request(b)?
+        return m
+      }
+      none -> return none
+    }
+  }
+
+  fn send(self, message: BidiStreamResponse) -> ! {
+    self.stream.send(message.encode())?
+  }
+
+  fn send_headers(self) -> ! {
+    self.stream.send_headers()?
+  }
+
+  fn set_header(self, name: String, value: String) -> ! {
+    self.stream.set_header(name, value)?
+  }
+
+  fn set_trailer(self, name: String, value: String) -> ! {
+    self.stream.set_trailer(name, value)?
+  }
+}
+
+/*
+  connectrpc/conformance/v1/service.proto's descriptor (a serialized
+  google.protobuf.FileDescriptorProto), for gRPC reflection:
+  `grpc.server().reflection([file_descriptor()])`.
+*/
+fn file_descriptor() -> Bytes {
+  base64.decode(
+    "Cidjb25uZWN0cnBjL2NvbmZvcm1hbmNlL3YxL3NlcnZpY2UucHJvdG8SGWNvbm5lY3RycGMuY29u" +
+    "Zm9ybWFuY2UudjEaJmNvbm5lY3RycGMvY29uZm9ybWFuY2UvdjEvY29uZmlnLnByb3RvGhlnb29n" +
+    "bGUvcHJvdG9idWYvYW55LnByb3RvIoYEChdVbmFyeVJlc3BvbnNlRGVmaW5pdGlvbhJMChByZXNw" +
+    "b25zZV9oZWFkZXJzGAEgAygLMiEuY29ubmVjdHJwYy5jb25mb3JtYW5jZS52MS5IZWFkZXJSD3Jl" +
+    "c3BvbnNlSGVhZGVycxIlCg1yZXNwb25zZV9kYXRhGAIgASgMSABSDHJlc3BvbnNlRGF0YRI4CgVl" +
+    "cnJvchgDIAEoCzIgLmNvbm5lY3RycGMuY29uZm9ybWFuY2UudjEuRXJyb3JIAFIFZXJyb3ISTgoR" +
+    "cmVzcG9uc2VfdHJhaWxlcnMYBCADKAsyIS5jb25uZWN0cnBjLmNvbmZvcm1hbmNlLnYxLkhlYWRl" +
+    "clIQcmVzcG9uc2VUcmFpbGVycxIqChFyZXNwb25zZV9kZWxheV9tcxgGIAEoDVIPcmVzcG9uc2VE" +
+    "ZWxheU1zEk0KDHJhd19yZXNwb25zZRgFIAEoCzIqLmNvbm5lY3RycGMuY29uZm9ybWFuY2UudjEu" +
+    "UmF3SFRUUFJlc3BvbnNlUgtyYXdSZXNwb25zZRJlChZyYXdfd2Vic29ja2V0X3Jlc3BvbnNlGAcg" +
+    "ASgLMi8uY29ubmVjdHJwYy5jb25mb3JtYW5jZS52MS5SYXdXZWJTb2NrZXRSZXNwb25zZVIUcmF3" +
+    "V2Vic29ja2V0UmVzcG9uc2VCCgoIcmVzcG9uc2Ui9wMKGFN0cmVhbVJlc3BvbnNlRGVmaW5pdGlv" +
+    "bhJMChByZXNwb25zZV9oZWFkZXJzGAEgAygLMiEuY29ubmVjdHJwYy5jb25mb3JtYW5jZS52MS5I" +
+    "ZWFkZXJSD3Jlc3BvbnNlSGVhZGVycxIjCg1yZXNwb25zZV9kYXRhGAIgAygMUgxyZXNwb25zZURh" +
+    "dGESKgoRcmVzcG9uc2VfZGVsYXlfbXMYAyABKA1SD3Jlc3BvbnNlRGVsYXlNcxI2CgVlcnJvchgE" +
+    "IAEoCzIgLmNvbm5lY3RycGMuY29uZm9ybWFuY2UudjEuRXJyb3JSBWVycm9yEk4KEXJlc3BvbnNl" +
+    "X3RyYWlsZXJzGAUgAygLMiEuY29ubmVjdHJwYy5jb25mb3JtYW5jZS52MS5IZWFkZXJSEHJlc3Bv" +
+    "bnNlVHJhaWxlcnMSTQoMcmF3X3Jlc3BvbnNlGAYgASgLMiouY29ubmVjdHJwYy5jb25mb3JtYW5j" +
+    "ZS52MS5SYXdIVFRQUmVzcG9uc2VSC3Jhd1Jlc3BvbnNlEmUKFnJhd193ZWJzb2NrZXRfcmVzcG9u" +
+    "c2UYByABKAsyLy5jb25uZWN0cnBjLmNvbmZvcm1hbmNlLnYxLlJhd1dlYlNvY2tldFJlc3BvbnNl" +
+    "UhRyYXdXZWJzb2NrZXRSZXNwb25zZSKWAQoMVW5hcnlSZXF1ZXN0EmMKE3Jlc3BvbnNlX2RlZmlu" +
+    "aXRpb24YASABKAsyMi5jb25uZWN0cnBjLmNvbmZvcm1hbmNlLnYxLlVuYXJ5UmVzcG9uc2VEZWZp" +
+    "bml0aW9uUhJyZXNwb25zZURlZmluaXRpb24SIQoMcmVxdWVzdF9kYXRhGAIgASgMUgtyZXF1ZXN0" +
+    "RGF0YSJYCg1VbmFyeVJlc3BvbnNlEkcKB3BheWxvYWQYASABKAsyLS5jb25uZWN0cnBjLmNvbmZv" +
+    "cm1hbmNlLnYxLkNvbmZvcm1hbmNlUGF5bG9hZFIHcGF5bG9hZCKgAQoWSWRlbXBvdGVudFVuYXJ5" +
+    "UmVxdWVzdBJjChNyZXNwb25zZV9kZWZpbml0aW9uGAEgASgLMjIuY29ubmVjdHJwYy5jb25mb3Jt" +
+    "YW5jZS52MS5VbmFyeVJlc3BvbnNlRGVmaW5pdGlvblIScmVzcG9uc2VEZWZpbml0aW9uEiEKDHJl" +
+    "cXVlc3RfZGF0YRgCIAEoDFILcmVxdWVzdERhdGEiYgoXSWRlbXBvdGVudFVuYXJ5UmVzcG9uc2US" +
+    "RwoHcGF5bG9hZBgBIAEoCzItLmNvbm5lY3RycGMuY29uZm9ybWFuY2UudjEuQ29uZm9ybWFuY2VQ" +
+    "YXlsb2FkUgdwYXlsb2FkIp4BChNTZXJ2ZXJTdHJlYW1SZXF1ZXN0EmQKE3Jlc3BvbnNlX2RlZmlu" +
+    "aXRpb24YASABKAsyMy5jb25uZWN0cnBjLmNvbmZvcm1hbmNlLnYxLlN0cmVhbVJlc3BvbnNlRGVm" +
+    "aW5pdGlvblIScmVzcG9uc2VEZWZpbml0aW9uEiEKDHJlcXVlc3RfZGF0YRgCIAEoDFILcmVxdWVz" +
+    "dERhdGEiXwoUU2VydmVyU3RyZWFtUmVzcG9uc2USRwoHcGF5bG9hZBgBIAEoCzItLmNvbm5lY3Ry" +
+    "cGMuY29uZm9ybWFuY2UudjEuQ29uZm9ybWFuY2VQYXlsb2FkUgdwYXlsb2FkIp0BChNDbGllbnRT" +
+    "dHJlYW1SZXF1ZXN0EmMKE3Jlc3BvbnNlX2RlZmluaXRpb24YASABKAsyMi5jb25uZWN0cnBjLmNv" +
+    "bmZvcm1hbmNlLnYxLlVuYXJ5UmVzcG9uc2VEZWZpbml0aW9uUhJyZXNwb25zZURlZmluaXRpb24S" +
+    "IQoMcmVxdWVzdF9kYXRhGAIgASgMUgtyZXF1ZXN0RGF0YSJfChRDbGllbnRTdHJlYW1SZXNwb25z" +
+    "ZRJHCgdwYXlsb2FkGAEgASgLMi0uY29ubmVjdHJwYy5jb25mb3JtYW5jZS52MS5Db25mb3JtYW5j" +
+    "ZVBheWxvYWRSB3BheWxvYWQivQEKEUJpZGlTdHJlYW1SZXF1ZXN0EmQKE3Jlc3BvbnNlX2RlZmlu" +
+    "aXRpb24YASABKAsyMy5jb25uZWN0cnBjLmNvbmZvcm1hbmNlLnYxLlN0cmVhbVJlc3BvbnNlRGVm" +
+    "aW5pdGlvblIScmVzcG9uc2VEZWZpbml0aW9uEh8KC2Z1bGxfZHVwbGV4GAIgASgIUgpmdWxsRHVw" +
+    "bGV4EiEKDHJlcXVlc3RfZGF0YRgDIAEoDFILcmVxdWVzdERhdGEiXQoSQmlkaVN0cmVhbVJlc3Bv" +
+    "bnNlEkcKB3BheWxvYWQYASABKAsyLS5jb25uZWN0cnBjLmNvbmZvcm1hbmNlLnYxLkNvbmZvcm1h" +
+    "bmNlUGF5bG9hZFIHcGF5bG9hZCIWChRVbmltcGxlbWVudGVkUmVxdWVzdCIXChVVbmltcGxlbWVu" +
+    "dGVkUmVzcG9uc2UihwQKEkNvbmZvcm1hbmNlUGF5bG9hZBISCgRkYXRhGAEgASgMUgRkYXRhElwK" +
+    "DHJlcXVlc3RfaW5mbxgCIAEoCzI5LmNvbm5lY3RycGMuY29uZm9ybWFuY2UudjEuQ29uZm9ybWFu" +
+    "Y2VQYXlsb2FkLlJlcXVlc3RJbmZvUgtyZXF1ZXN0SW5mbxqmAgoLUmVxdWVzdEluZm8SSgoPcmVx" +
+    "dWVzdF9oZWFkZXJzGAEgAygLMiEuY29ubmVjdHJwYy5jb25mb3JtYW5jZS52MS5IZWFkZXJSDnJl" +
+    "cXVlc3RIZWFkZXJzEiIKCnRpbWVvdXRfbXMYAiABKANIAFIJdGltZW91dE1ziAEBEjAKCHJlcXVl" +
+    "c3RzGAMgAygLMhQuZ29vZ2xlLnByb3RvYnVmLkFueVIIcmVxdWVzdHMSZgoQY29ubmVjdF9nZXRf" +
+    "aW5mbxgEIAEoCzI8LmNvbm5lY3RycGMuY29uZm9ybWFuY2UudjEuQ29uZm9ybWFuY2VQYXlsb2Fk" +
+    "LkNvbm5lY3RHZXRJbmZvUg5jb25uZWN0R2V0SW5mb0INCgtfdGltZW91dF9tcxpWCg5Db25uZWN0" +
+    "R2V0SW5mbxJECgxxdWVyeV9wYXJhbXMYASADKAsyIS5jb25uZWN0cnBjLmNvbmZvcm1hbmNlLnYx" +
+    "LkhlYWRlclILcXVlcnlQYXJhbXMilwEKBUVycm9yEjMKBGNvZGUYASABKA4yHy5jb25uZWN0cnBj" +
+    "LmNvbmZvcm1hbmNlLnYxLkNvZGVSBGNvZGUSHQoHbWVzc2FnZRgCIAEoCUgAUgdtZXNzYWdliAEB" +
+    "Ei4KB2RldGFpbHMYAyADKAsyFC5nb29nbGUucHJvdG9idWYuQW55UgdkZXRhaWxzQgoKCF9tZXNz" +
+    "YWdlIjIKBkhlYWRlchISCgRuYW1lGAEgASgJUgRuYW1lEhQKBXZhbHVlGAIgAygJUgV2YWx1ZSLR" +
+    "BAoOUmF3SFRUUFJlcXVlc3QSEgoEdmVyYhgBIAEoCVIEdmVyYhIQCgN1cmkYAiABKAlSA3VyaRI7" +
+    "CgdoZWFkZXJzGAMgAygLMiEuY29ubmVjdHJwYy5jb25mb3JtYW5jZS52MS5IZWFkZXJSB2hlYWRl" +
+    "cnMSSwoQcmF3X3F1ZXJ5X3BhcmFtcxgEIAMoCzIhLmNvbm5lY3RycGMuY29uZm9ybWFuY2UudjEu" +
+    "SGVhZGVyUg5yYXdRdWVyeVBhcmFtcxJtChRlbmNvZGVkX3F1ZXJ5X3BhcmFtcxgFIAMoCzI7LmNv" +
+    "bm5lY3RycGMuY29uZm9ybWFuY2UudjEuUmF3SFRUUFJlcXVlc3QuRW5jb2RlZFF1ZXJ5UGFyYW1S" +
+    "EmVuY29kZWRRdWVyeVBhcmFtcxJCCgV1bmFyeRgGIAEoCzIqLmNvbm5lY3RycGMuY29uZm9ybWFu" +
+    "Y2UudjEuTWVzc2FnZUNvbnRlbnRzSABSBXVuYXJ5EkMKBnN0cmVhbRgHIAEoCzIpLmNvbm5lY3Ry" +
+    "cGMuY29uZm9ybWFuY2UudjEuU3RyZWFtQ29udGVudHNIAFIGc3RyZWFtGo4BChFFbmNvZGVkUXVl" +
+    "cnlQYXJhbRISCgRuYW1lGAEgASgJUgRuYW1lEkAKBXZhbHVlGAIgASgLMiouY29ubmVjdHJwYy5j" +
+    "b25mb3JtYW5jZS52MS5NZXNzYWdlQ29udGVudHNSBXZhbHVlEiMKDWJhc2U2NF9lbmNvZGUYAyAB" +
+    "KAhSDGJhc2U2NEVuY29kZUIGCgRib2R5ItIBCg9NZXNzYWdlQ29udGVudHMSGAoGYmluYXJ5GAEg" +
+    "ASgMSABSBmJpbmFyeRIUCgR0ZXh0GAIgASgJSABSBHRleHQSPQoOYmluYXJ5X21lc3NhZ2UYAyAB" +
+    "KAsyFC5nb29nbGUucHJvdG9idWYuQW55SABSDWJpbmFyeU1lc3NhZ2USSAoLY29tcHJlc3Npb24Y" +
+    "BCABKA4yJi5jb25uZWN0cnBjLmNvbmZvcm1hbmNlLnYxLkNvbXByZXNzaW9uUgtjb21wcmVzc2lv" +
+    "bkIGCgRkYXRhIu8BCg5TdHJlYW1Db250ZW50cxJKCgVpdGVtcxgBIAMoCzI0LmNvbm5lY3RycGMu" +
+    "Y29uZm9ybWFuY2UudjEuU3RyZWFtQ29udGVudHMuU3RyZWFtSXRlbVIFaXRlbXMakAEKClN0cmVh" +
+    "bUl0ZW0SFAoFZmxhZ3MYASABKA1SBWZsYWdzEhsKBmxlbmd0aBgCIAEoDUgAUgZsZW5ndGiIAQES" +
+    "RAoHcGF5bG9hZBgDIAEoCzIqLmNvbm5lY3RycGMuY29uZm9ybWFuY2UudjEuTWVzc2FnZUNvbnRl" +
+    "bnRzUgdwYXlsb2FkQgkKB19sZW5ndGgivwIKD1Jhd0hUVFBSZXNwb25zZRIfCgtzdGF0dXNfY29k" +
+    "ZRgBIAEoDVIKc3RhdHVzQ29kZRI7CgdoZWFkZXJzGAIgAygLMiEuY29ubmVjdHJwYy5jb25mb3Jt" +
+    "YW5jZS52MS5IZWFkZXJSB2hlYWRlcnMSQgoFdW5hcnkYAyABKAsyKi5jb25uZWN0cnBjLmNvbmZv" +
+    "cm1hbmNlLnYxLk1lc3NhZ2VDb250ZW50c0gAUgV1bmFyeRJDCgZzdHJlYW0YBCABKAsyKS5jb25u" +
+    "ZWN0cnBjLmNvbmZvcm1hbmNlLnYxLlN0cmVhbUNvbnRlbnRzSABSBnN0cmVhbRI9Cgh0cmFpbGVy" +
+    "cxgFIAMoCzIhLmNvbm5lY3RycGMuY29uZm9ybWFuY2UudjEuSGVhZGVyUgh0cmFpbGVyc0IGCgRi" +
+    "b2R5Is8CChNSYXdXZWJTb2NrZXRSZXF1ZXN0EhIKBHBhdGgYASABKAlSBHBhdGgSRAoMcXVlcnlf" +
+    "cGFyYW1zGAIgAygLMiEuY29ubmVjdHJwYy5jb25mb3JtYW5jZS52MS5IZWFkZXJSC3F1ZXJ5UGFy" +
+    "YW1zEjsKB2hlYWRlcnMYAyADKAsyIS5jb25uZWN0cnBjLmNvbmZvcm1hbmNlLnYxLkhlYWRlclIH" +
+    "aGVhZGVycxIiCgxzdWJwcm90b2NvbHMYBCADKAlSDHN1YnByb3RvY29scxI0ChZvZmZlcl9jb250" +
+    "ZXh0X3Rha2VvdmVyGAUgASgIUhRvZmZlckNvbnRleHRUYWtlb3ZlchJHCghtZXNzYWdlcxgGIAMo" +
+    "CzIrLmNvbm5lY3RycGMuY29uZm9ybWFuY2UudjEuV2ViU29ja2V0TWVzc2FnZVIIbWVzc2FnZXMi" +
+    "3AEKFFJhd1dlYlNvY2tldFJlc3BvbnNlEkcKCG1lc3NhZ2VzGAEgAygLMisuY29ubmVjdHJwYy5j" +
+    "b25mb3JtYW5jZS52MS5XZWJTb2NrZXRNZXNzYWdlUghtZXNzYWdlcxIdCgpjbG9zZV9jb2RlGAIg" +
+    "ASgNUgljbG9zZUNvZGUSHQoKb21pdF9jbG9zZRgDIAEoCFIJb21pdENsb3NlEj0KG2V4cGVjdGVk" +
+    "X2NsaWVudF9jbG9zZV9jb2RlcxgEIAMoDVIYZXhwZWN0ZWRDbGllbnRDbG9zZUNvZGVzIrcBChBX" +
+    "ZWJTb2NrZXRNZXNzYWdlEkMKBHR5cGUYASABKA4yLy5jb25uZWN0cnBjLmNvbmZvcm1hbmNlLnYx" +
+    "LldlYlNvY2tldE1lc3NhZ2VUeXBlUgR0eXBlEhYKBm1hcmtlchgCIAEoCVIGbWFya2VyEkYKCGNv" +
+    "bnRlbnRzGAMgASgLMiouY29ubmVjdHJwYy5jb25mb3JtYW5jZS52MS5NZXNzYWdlQ29udGVudHNS" +
+    "CGNvbnRlbnRzKoUBChRXZWJTb2NrZXRNZXNzYWdlVHlwZRInCiNXRUJfU09DS0VUX01FU1NBR0Vf" +
+    "VFlQRV9VTlNQRUNJRklFRBAAEiAKHFdFQl9TT0NLRVRfTUVTU0FHRV9UWVBFX1RFWFQQARIiCh5X" +
+    "RUJfU09DS0VUX01FU1NBR0VfVFlQRV9CSU5BUlkQAjK4BQoSQ29uZm9ybWFuY2VTZXJ2aWNlEloK" +
+    "BVVuYXJ5EicuY29ubmVjdHJwYy5jb25mb3JtYW5jZS52MS5VbmFyeVJlcXVlc3QaKC5jb25uZWN0" +
+    "cnBjLmNvbmZvcm1hbmNlLnYxLlVuYXJ5UmVzcG9uc2UScQoMU2VydmVyU3RyZWFtEi4uY29ubmVj" +
+    "dHJwYy5jb25mb3JtYW5jZS52MS5TZXJ2ZXJTdHJlYW1SZXF1ZXN0Gi8uY29ubmVjdHJwYy5jb25m" +
+    "b3JtYW5jZS52MS5TZXJ2ZXJTdHJlYW1SZXNwb25zZTABEnEKDENsaWVudFN0cmVhbRIuLmNvbm5l" +
+    "Y3RycGMuY29uZm9ybWFuY2UudjEuQ2xpZW50U3RyZWFtUmVxdWVzdBovLmNvbm5lY3RycGMuY29u" +
+    "Zm9ybWFuY2UudjEuQ2xpZW50U3RyZWFtUmVzcG9uc2UoARJtCgpCaWRpU3RyZWFtEiwuY29ubmVj" +
+    "dHJwYy5jb25mb3JtYW5jZS52MS5CaWRpU3RyZWFtUmVxdWVzdBotLmNvbm5lY3RycGMuY29uZm9y" +
+    "bWFuY2UudjEuQmlkaVN0cmVhbVJlc3BvbnNlKAEwARJyCg1VbmltcGxlbWVudGVkEi8uY29ubmVj" +
+    "dHJwYy5jb25mb3JtYW5jZS52MS5VbmltcGxlbWVudGVkUmVxdWVzdBowLmNvbm5lY3RycGMuY29u" +
+    "Zm9ybWFuY2UudjEuVW5pbXBsZW1lbnRlZFJlc3BvbnNlEn0KD0lkZW1wb3RlbnRVbmFyeRIxLmNv" +
+    "bm5lY3RycGMuY29uZm9ybWFuY2UudjEuSWRlbXBvdGVudFVuYXJ5UmVxdWVzdBoyLmNvbm5lY3Ry" +
+    "cGMuY29uZm9ybWFuY2UudjEuSWRlbXBvdGVudFVuYXJ5UmVzcG9uc2UiA5ACAWIGcHJvdG8z"
+  ) ?? "".to_bytes()
+}

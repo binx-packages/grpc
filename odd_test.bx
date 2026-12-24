@@ -107,7 +107,7 @@ fn test_a_web_page_instead_of_grpc() -> ! {
   let got = both(27702, fn(a: h2.Arrival) {
     a.inbox.send(h2.Head(a.stream, [":status", "200", "content-type", "text/html"], true))
   })?
-  assert_eq(got[0], "INTERNAL: the server answered with content-type `text/html`, not gRPC's")
+  assert_eq(got[0], "UNKNOWN: the server answered with content-type `text/html`, not gRPC's")
   assert_eq(got[1], got[0])
 }
 
@@ -131,7 +131,7 @@ fn test_an_end_without_trailers() -> ! {
 
 fn test_a_status_in_the_middle_of_a_message() -> ! {
   let got = both(27705, answers(frame(0, 8, "half".to_bytes()), GRPC_HEAD))?
-  assert_eq(got[0], "INTERNAL: a unary call needs exactly one message back, and got 0")
+  assert_eq(got[0], "UNIMPLEMENTED: a unary call needs exactly one message back, and got 0")
   assert_eq(got[1], "INTERNAL: the call ended in the middle of a message")
 }
 
@@ -163,7 +163,7 @@ fn test_a_message_over_the_limit() -> ! {
 
 fn test_two_answers_to_a_unary_call() -> ! {
   let got = both(27710, answers(frame(0, 1, "a".to_bytes()) + frame(0, 1, "b".to_bytes()), GRPC_HEAD))?
-  assert_eq(got[0], "INTERNAL: a unary call needs exactly one message back, and got 2")
+  assert_eq(got[0], "UNIMPLEMENTED: a unary call needs exactly one message back, and got 2")
   assert_eq(got[1], "ok")
 }
 
