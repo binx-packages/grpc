@@ -107,8 +107,8 @@ fn main() -> ! {
   let port = os.args()[0].to_int() ?? 50051
   let service = test_pb.TestServiceServer(
     empty_call: fn(_c: grpc.Context, _r: empty_pb.Empty) -> empty_pb.Empty! {
-    empty_pb.Empty()
-  },
+      empty_pb.Empty()
+    },
     unary_call: unary,
     cacheable_unary_call: unary,
     streaming_output_call: outputs,
@@ -116,8 +116,8 @@ fn main() -> ! {
     full_duplex_call: duplex,
     half_duplex_call: half,
     unimplemented_call: fn(_c: grpc.Context, _r: empty_pb.Empty) -> empty_pb.Empty! {
-    Failed("not here", grpc.code(grpc.UNIMPLEMENTED))
-  },
+      Failed("not here", grpc.code(grpc.UNIMPLEMENTED))
+    },
   )
   test_pb.add_test_service(grpc.server(), service)
     .health()
