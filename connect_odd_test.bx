@@ -380,6 +380,69 @@ fn test_http1_clients_lose_their_server() -> ! {
   l.close_listener()
 }
 
+// Reads from `c` until `end` came.
+fn read_until(c: net.Conn, end: String) -> String! {
+  var got = ""
+  while not got.contains(end) {
+    got = got + (c.read_within(2000) ?? panic("closed"))
+  }
+  got
+}
+
+// What comes next on a call, in a word.
+fn next_note(notes: Channel[h2.Note]) -> String {
+  match notes.receive_within(2000).value() {
+    some(n) -> {
+      match n {
+        Opened(id, _) -> "opened {id}"
+        Headers(fields, _) -> "status {fields[1]}"
+        Data(b, end) -> "data {b.len()} {end}"
+        Written -> "written"
+        _ -> "something else"
+      }
+    }
+    none -> "nothing"
+  }
+}
+
+// What a call says after it ended (its cancel comes late) never touches the
+// next call on its connection.
+fn test_a_late_cancel_is_not_the_next_calls() -> ! {
+  let l = net.listen(27559) ?? panic("can't listen")
+  let c = net.connect("localhost", 27559)?
+  let raw = l.accept() ?? panic("no connection")
+  l.close_listener()
+  let pool: Channel[h2.Event] = channel()
+  let inbox = h1.start_client(h2.Link(plain: c), h1.Options(report: pool))
+  let done = answer("200 OK", PROTO, "a".to_bytes())
+
+  let first: Channel[h2.Note] = channel()
+  inbox.send(h2.Ask([":method", "POST", ":path", "/one"], "".to_bytes(), first))
+  read_until(raw, "\r\n\r\n")?
+  raw.write_bytes(done)
+  assert_eq(next_note(first), "opened 1")
+  assert_eq(next_note(first), "status 200")
+  // The connection is free: the pool gives it the next call.
+  match pool.receive_within(2000).value() ?? panic("not free") {
+    Idle(_) -> {}
+    _ -> panic("not free")
+  }
+  let second: Channel[h2.Note] = channel()
+  inbox.send(h2.Open([":method", "POST", ":path", "/two"], false, second))
+  inbox.send(h2.Send(1, "late".to_bytes(), true))
+  inbox.send(h2.Cancel(1, h2.CANCEL))
+  inbox.send(h2.Send(2, "mine".to_bytes(), true))
+  let request = read_until(raw, "0\r\n\r\n")?
+  assert(request.contains("mine") and not request.contains("late"), request)
+  raw.write_bytes(done)
+  assert_eq(next_note(second), "opened 2")
+  // The answer may come while the writer still says it wrote.
+  let said = "{next_note(second)}, {next_note(second)}, {next_note(second)}"
+  assert(said.contains("written") and said.contains("status 200, "), said)
+  assert(said.contains("data 1 "), said)
+  inbox.send(h2.Shut(true))
+}
+
 // ================================================================ over HTTP/2
 
 fn odd_server(port: Int, behave: fn(h2.Arrival)) -> ! {
@@ -448,13 +511,15 @@ fn test_http2_resets_and_codecs() -> ! {
 
 fn goaway_first(l: net.Listener) {
   let c = l.accept() ?? panic("no connection")
+  // A server speaks first, with its settings: the client waits for them.
+  let settings = Bytes.from_list([0, 0, 0, 4, 0, 0, 0, 0, 0]) ?? "".to_bytes()
+  c.write_bytes(settings)
   var got = "".to_bytes()
   while not has_headers(got) {
     got = got + (c.read_bytes() ?? panic("the client left"))
   }
-  let settings = Bytes.from_list([0, 0, 0, 4, 0, 0, 0, 0, 0]) ?? "".to_bytes()
   let goaway = Bytes.from_list([0, 0, 8, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]) ?? "".to_bytes()
-  c.write_bytes(settings + goaway)
+  c.write_bytes(goaway)
   let _ = c.read_bytes_within(5000) ?? none
   c.close()
   let c2 = l.accept() ?? panic("no second connection")

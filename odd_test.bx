@@ -228,14 +228,16 @@ fn test_a_call_the_server_never_started_is_sent_again() -> ! {
 fn goaway_first(l: net.Listener) {
   // The first connection: the preface and frames up to the call's HEADERS.
   let c = l.accept() ?? panic("no connection")
+  // A server speaks first, with its settings: the client waits for them.
+  let settings = Bytes.from_list([0, 0, 0, 4, 0, 0, 0, 0, 0]) ?? "".to_bytes()
+  c.write_bytes(settings)
   var got = "".to_bytes()
   while not has_headers(got) {
     got = got + (c.read_bytes() ?? panic("the client left"))
   }
-  // Settings, then GOAWAY: last stream 0, no error.
-  let settings = Bytes.from_list([0, 0, 0, 4, 0, 0, 0, 0, 0]) ?? "".to_bytes()
+  // GOAWAY: last stream 0, no error.
   let goaway = Bytes.from_list([0, 0, 8, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]) ?? "".to_bytes()
-  c.write_bytes(settings + goaway)
+  c.write_bytes(goaway)
   // The client closes once it has read it.
   let _ = c.read_bytes_within(5000)
   c.close()
@@ -259,4 +261,42 @@ fn has_headers(b: Bytes) -> Bool {
     at += 9 + (b.byte(at) << 16 | b.byte(at + 1) << 8 | b.byte(at + 2))
   }
   false
+}
+
+// ================================================================ a stream that never left
+
+// One call at a time per connection. `/Hold` keeps its connection busy, and
+// then that connection stops taking calls.
+fn one_at_a_time(l: net.Listener) {
+  while true {
+    let c = match l.accept() {
+      some(x) -> x
+      none -> return
+    }
+    let arrivals: Channel[h2.Arrival] = channel(10)
+    h2.start(h2.Link(plain: c), h2.Options(server: true, max_streams: 1), arrivals)
+    spawn odd_answer(arrivals, fn(a: h2.Arrival) {
+      a.inbox.send(h2.Head(a.stream, GRPC_HEAD, false))
+      if a.fields.join(" ").contains("/Hold") {
+        time.sleep(400)
+        a.inbox.send(h2.Shut(false))
+        time.sleep(400)
+      }
+      a.inbox.send(h2.Head(a.stream, ["grpc-status", "0"], true))
+    })
+  }
+}
+
+// A stream waiting for its turn when its connection stops never reached the
+// server, so it opens on another connection by itself.
+fn test_a_stream_that_never_left_opens_elsewhere() -> ! {
+  let l = net.listen(27880) ?? panic("can't listen")
+  spawn one_at_a_time(l)
+  let client = grpc.connect("localhost:27880")?
+  let busy = client.stream("/a.B/Hold")?
+  busy.headers()
+  let waits = client.stream("/a.B/Next")?
+  waits.close_send()?
+  assert_eq((waits.receive()? ?? "ended".to_bytes()).to_string() ?? "", "ended")
+  client.close()
 }

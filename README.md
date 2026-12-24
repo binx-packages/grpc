@@ -211,7 +211,7 @@ Which methods have no side effects comes from the `.proto` file: `option idempot
 | `compress_min(bytes)` | With `compress()`: smaller messages go uncompressed (0) |
 | `grpc.dial_all(targets)`, `pick_first()` | Several servers: calls take turns over those that are up (round robin), or use the first that answers |
 
-A lost connection is made again for the next call, waiting longer between failed attempts (1 s, then 1.6 times more, up to 2 minutes, as Go does). A call the server never started (its connection was closing, the server refused it) is sent again on another connection, as gRPC's transparent retry says.
+A lost connection is made again for the next call, waiting longer between failed attempts (1 s, then 1.6 times more, up to 2 minutes, as Go does). A call the server never started (its connection was closing, the server refused it) is sent again on another connection, as gRPC's transparent retry says; so is a stream that had not left yet. A new connection sends its first calls once the server has said its settings, as Go's client does, so a call is never lost to a server that just stopped.
 
 **Server** (`grpc.server()` then methods and settings, then `.start(port)`, `.start_tls(port, cert, key)` or `.serve(port)`):
 

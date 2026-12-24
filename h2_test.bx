@@ -44,6 +44,17 @@ type Heard {
     -1
   }
 
+  // The text of its DATA frames.
+  fn data(self) -> String {
+    var got = ""
+    for f in self.frames {
+      if f.kind == h2.DATA {
+        got = got + (f.payload.to_string() ?? "?")
+      }
+    }
+    got
+  }
+
   // How many frames of `kind`.
   fn count(self, kind: Int) -> Int {
     var n = 0
@@ -74,6 +85,11 @@ fn hear(c: net.Conn, ms: Int) -> Heard {
       }
       err(_) -> break
     }
+  }
+  // The side that closed finishes what it was doing: a test that ends stops
+  // its processes, wherever they are.
+  if closed {
+    time.sleep(20)
   }
   var frames: List[h2.Frame] = []
   var at = 0
@@ -388,6 +404,19 @@ fn test_windows_that_break_the_rules() -> ! {
   // On a stream that's gone: ignored.
   c.raw.write_bytes(frame(h2.WINDOW_UPDATE, 0, 99, h2.be32(10)))
   assert_eq(hear(c.raw, 300).goaway(), -1)
+  c.raw.close()
+}
+
+// New SETTINGS in the middle of a call move its window (RFC 9113, 6.9.2).
+fn test_settings_open_a_window_that_was_full() -> ! {
+  let c = client_side(27629, h2.Options(), h2.setting(4, 10))?
+  let o = open(c, ASK, false)?
+  c.inbox.send(h2.Send(o.id, "abcdefghijklmnopqrst".to_bytes(), true))
+  assert_eq(hear(c.raw, 200).data(), "abcdefghij")
+  c.raw.write_bytes(frame(h2.SETTINGS, 0, 0, h2.setting(4, 15)))
+  assert_eq(hear(c.raw, 200).data(), "klmno")
+  c.raw.write_bytes(frame(h2.SETTINGS, 0, 0, h2.setting(4, 100)))
+  assert_eq(hear(c.raw, 200).data(), "pqrst")
   c.raw.close()
 }
 

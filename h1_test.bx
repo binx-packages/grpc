@@ -83,6 +83,7 @@ fn http(port: Int, request: Bytes, quiet: Int) -> String {
     }
   }
   c.close()
+  time.sleep(20)   // the server's side ends too, before the test does
   printable(got)
 }
 
@@ -337,6 +338,7 @@ fn http_parts(port: Int, parts: List[Bytes], pause: Int, quiet: Int) -> String {
     }
   }
   c.close()
+  time.sleep(20)   // the server's side ends too, before the test does
   printable(got)
 }
 

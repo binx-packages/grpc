@@ -161,6 +161,27 @@ fn test_waiting_for_a_server_until_the_deadline() -> ! {
   quick.close()
 }
 
+fn say_hi(client: grpc.Client, answers: Channel[String]) {
+  answers.send(said(client.call("/shop.Orders/Echo", "hi".to_bytes())))
+}
+
+// A connection the operating system accepted with no server behind it any
+// more: nothing was sent, so the call goes to the server that comes next.
+fn test_a_call_is_never_lost_with_a_silent_server() -> ! {
+  let gone = net.listen(27881) ?? panic("can't listen")
+  let client = grpc.connect("localhost:27881")?
+  let raw = gone.accept() ?? panic("no connection")
+  gone.close_listener()
+  let r = grpc.server().unary("/shop.Orders/Echo", echo).start(27881)?
+  let answers: Channel[String] = channel()
+  spawn say_hi(client, answers)
+  time.sleep(100)
+  raw.close()
+  assert_eq(answers.receive_within(5000).value() ?? "nothing", "hi")
+  client.close()
+  r.stop()
+}
+
 // ---------------------------------------------------------------- TLS
 
 // A TLS server that agrees on HTTP/1.1 instead of HTTP/2.
@@ -430,29 +451,32 @@ fn serving(port: Int, secure: Bool, done: Channel[String]) {
   }
 }
 
+// Whether a call works on a server that's starting, within 2 seconds or so.
+fn up(to: grpc.Dial) -> Bool {
+  for _ in 0..100 {
+    match to.connect() {
+      ok(c) -> {
+        let got = said(c.call("/shop.Orders/Echo", "up".to_bytes()))
+        c.close()
+        if got == "up" {
+          return true
+        }
+      }
+      err(_) -> {}
+    }
+    time.sleep(20)
+  }
+  false
+}
+
 fn test_serve_stops_on_term() -> ! {
   let done: Channel[String] = channel(2)
   spawn serving(27748, false, done)
   spawn serving(27749, true, done)
   // Up: a call works on each.
-  var up = false
-  for _ in 0..100 {
-    match grpc.connect("localhost:27748") {
-      ok(c) -> {
-        up = said(c.call("/shop.Orders/Echo", "up".to_bytes())) == "up"
-        c.close()
-      }
-      err(_) -> {}
-    }
-    if up {
-      break
-    }
-    time.sleep(20)
-  }
-  assert_eq(up, true)
-  let secure = grpc.dial("localhost:27749").secure().ca_file("testdata/tls/ca.pem").connect()?
-  assert_eq(said(secure.call("/shop.Orders/Echo", "up".to_bytes())), "up")
-  secure.close()
+  assert_eq(up(grpc.dial("localhost:27748")), true)
+  assert_eq(up(grpc.dial("localhost:27749").secure().ca_file("testdata/tls/ca.pem")), true)
+  time.sleep(100)   // and each listens for the signal
   // TERM, as from `kill`, Docker or a system shutdown: both stop.
   command.new("kill").args(["-TERM", "{os.pid()}"]).run()?
   let got = "{done.receive_within(15000).value() ?? "nothing"} {done.receive_within(15000).value() ?? "nothing"}"
