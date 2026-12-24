@@ -479,6 +479,43 @@ fn test_servers_stop_with_http1_connections_open() -> ! {
   api.close()
 }
 
+// Over HTTP/1.1, two uploads at once take two connections; both wait, idle,
+// for the calls after them.
+fn test_idle_connections_are_used_again() -> ! {
+  let srv = shop()?.start(27519)?
+  let api = grpc.dial("localhost:27519").protocol(grpc.CONNECT).http1().connect()?
+  let first = api.stream(UPLOAD)?
+  let second = api.stream(UPLOAD)?
+  for st in [first, second] {
+    st.send(ask("Quebec", 2))?
+  }
+  for st in [first, second] {
+    st.close_send()?
+    assert_eq(read_got(st.receive()? ?? panic("no answer"))?.cents, 2)
+    while has_message(st.receive()?) {}
+  }
+  time.sleep(200)
+  for i in 0..3 {
+    assert_eq(read_got(api.call(PUT, ask("Laval", i))?)?.cents, i)
+  }
+
+  // Closed with a call in the middle: it finishes, then its connection ends.
+  let out: Channel[String] = channel()
+  spawn slow_call(api, out)
+  time.sleep(300)
+  api.close()
+  assert_eq(out.receive() ?? "", "slow")
+  time.sleep(100)
+  srv.stop()
+}
+
+fn has_message(b: Bytes?) -> Bool {
+  match b {
+    some(_) -> true
+    none -> false
+  }
+}
+
 fn slow_call(api: grpc.Client, out: Channel[String]) {
   match api.call(PUT, ask("slow", 1)) {
     ok(b) -> {
