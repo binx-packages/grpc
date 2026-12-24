@@ -237,7 +237,7 @@ fn goaway_first(l: net.Listener) {
   let goaway = Bytes.from_list([0, 0, 8, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]) ?? "".to_bytes()
   c.write_bytes(settings + goaway)
   // The client closes once it has read it.
-  c.read_bytes_within(5000) ?? none
+  let _ = c.read_bytes_within(5000)
   c.close()
 
   // The second: a server that answers.
