@@ -274,7 +274,7 @@ The last two rows are for service meshes and Google Cloud internals; open an iss
 
 ## Benchmarks
 
-Unary Connect calls with a small message, against [connect-go](https://github.com/connectrpc/connect-go) 1.21.1 (Go 1.26), 16 callers at once, on an Apple M1 (8 cores) with the caller and the server on the same computer. Calls per second, with the 99th percentile latency in parentheses: the median of three rounds. The computer was doing other work too, so read differences under 10% as a tie.
+Unary Connect calls with a small message, against [connect-go](https://github.com/connectrpc/connect-go) 1.21.1 (Go 1.26), 16 callers at once, on an Apple M1 (8 cores) with the caller and the server on the same computer. Calls per second, with the 99th percentile latency in parentheses: the median of three rounds of 5 seconds. Read differences under 10% as a tie.
 
 "Tuned" BinX is built with `--unchecked --no-preempt`; tuned Go has `GOGC=400` and 64 KB HTTP/2 frames.
 
@@ -282,29 +282,30 @@ Unary Connect calls with a small message, against [connect-go](https://github.co
 
 | Server | proto, HTTP/1.1 | JSON, HTTP/1.1 | proto, HTTP/2 | JSON, HTTP/2 | Memory |
 |---|---|---|---|---|---|
-| BinX, default | 45,005 (1.1 ms) | 39,468 (1.2 ms) | 34,177 (1.3 ms) | 31,970 (1.2 ms) | 11 MB |
-| BinX, tuned | 45,924 (0.9 ms) | 39,790 (1.4 ms) | 35,540 (1.1 ms) | 31,657 (1.2 ms) | 11 MB |
-| connect-go, default | 34,434 (1.8 ms) | 32,297 (1.9 ms) | 21,019 (1.6 ms) | 19,618 (1.8 ms) | 43 MB |
-| connect-go, tuned | 35,132 (1.8 ms) | 30,582 (2.3 ms) | 21,603 (1.5 ms) | 19,514 (1.9 ms) | 76 MB |
+| BinX, default | 48,482 (1.0 ms) | 45,046 (1.2 ms) | 46,537 (0.8 ms) | 41,682 (0.9 ms) | 11 MB |
+| BinX, tuned | 48,804 (1.0 ms) | 44,713 (1.3 ms) | 47,129 (0.8 ms) | 43,308 (0.8 ms) | 11 MB |
+| connect-go, default | 34,504 (2.0 ms) | 32,679 (2.0 ms) | 22,674 (1.4 ms) | 22,117 (1.5 ms) | 43 MB |
+| connect-go, tuned | 34,861 (1.9 ms) | 32,101 (2.0 ms) | 23,164 (1.4 ms) | 21,932 (1.5 ms) | 75 MB |
 
 **Clients**, calling a connect-go server:
 
 | Client | proto, HTTP/1.1 | JSON, HTTP/1.1 | proto, HTTP/2 | JSON, HTTP/2 | Memory |
 |---|---|---|---|---|---|
-| BinX, default | 39,639 (1.3 ms) | 35,927 (1.4 ms) | 22,947 (1.3 ms) | 22,533 (1.3 ms) | 14 MB |
-| BinX, tuned | 40,511 (1.3 ms) | 35,618 (1.6 ms) | 23,653 (1.3 ms) | 22,442 (1.3 ms) | 13 MB |
-| connect-go | 34,320 (1.9 ms) | 34,436 (1.7 ms) | 21,370 (1.5 ms) | 20,020 (1.7 ms) | 23 MB |
+| BinX, default | 38,815 (1.6 ms) | 36,210 (1.7 ms) | 24,597 (1.4 ms) | 25,195 (1.3 ms) | 14 MB |
+| BinX, tuned | 38,220 (1.7 ms) | 36,013 (1.8 ms) | 26,522 (1.1 ms) | 24,778 (1.4 ms) | 14 MB |
+| connect-go | 34,712 (1.9 ms) | 32,583 (2.1 ms) | 22,539 (1.4 ms) | 21,904 (1.6 ms) | 23 MB |
 
 **Clients**, calling a BinX server:
 
 | Client | proto, HTTP/1.1 | JSON, HTTP/1.1 | proto, HTTP/2 | JSON, HTTP/2 | Memory |
 |---|---|---|---|---|---|
-| BinX, default | 55,584 (0.5 ms) | 44,890 (0.8 ms) | 41,735 (0.5 ms) | 38,217 (0.6 ms) | 12 MB |
-| BinX, tuned | 56,510 (0.5 ms) | 44,881 (0.7 ms) | 41,398 (0.7 ms) | 38,634 (0.6 ms) | 12 MB |
-| connect-go | 45,104 (1.0 ms) | 41,277 (1.1 ms) | 43,816 (0.9 ms) | 42,073 (0.9 ms) | 22 MB |
+| BinX, default | 61,722 (0.6 ms) | 53,623 (0.7 ms) | 64,711 (0.4 ms) | 56,080 (0.5 ms) | 13 MB |
+| BinX, tuned | 62,043 (0.6 ms) | 55,174 (0.7 ms) | 65,163 (0.4 ms) | 57,264 (0.4 ms) | 13 MB |
+| connect-go | 48,617 (1.1 ms) | 44,997 (1.2 ms) | 46,195 (0.8 ms) | 41,404 (0.9 ms) | 23 MB |
 
-- The BinX server answers more calls than connect-go's in every column, in about a quarter of the memory. Its memory stays flat under load.
-- The BinX client is ahead of connect-go's over HTTP/1.1, and over HTTP/2 against a Go server. Against the faster BinX server, over HTTP/2, connect-go's client is 5% (proto) and 9% (JSON) ahead: all 16 callers share one connection there, and each call waits for hand-overs between processes.
+- The BinX server answers more calls than connect-go's in every column (twice as many over HTTP/2), in about a quarter of the memory. Its memory stays flat under load.
+- The BinX client makes more calls than connect-go's in every column: 9% to 15% more against a Go server, which is what limits both, and 19% to 40% more against the faster BinX server.
+- These numbers need the BinX compiler of December 25, 2026 or later: before it, a process that became ready could wait for a free core.
 
 `bench/run.sh` runs them all (it needs Go).
 
