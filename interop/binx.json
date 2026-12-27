@@ -3,7 +3,7 @@
   "license": "Apache-2.0",
   "dependencies": {
     "grpc": "..",
-    "protobuf": "github.com/binx-packages/protobuf@main"
+    "protobuf": "github.com/binx-packages/protobuf@0.1.0"
   },
   "permissions": {
     "grpc": [
