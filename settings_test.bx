@@ -486,10 +486,9 @@ fn test_a_link_waits_as_long_as_it_should() -> ! {
   let p = spawn sends(h2.Link(plain: last, patience: 0), big)
   time.sleep(400)
   assert(not p.ended())
-  p.stop()
+  nobody.close()
   let _ = p.wait()
   still.close()
-  nobody.close()
   l.close_listener()
 }
 
