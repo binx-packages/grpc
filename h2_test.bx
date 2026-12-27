@@ -685,7 +685,9 @@ fn test_a_connection_lost_at_once() -> ! {
   inbox.send(h2.Forgotten)
   // A link with no connection reads nothing and writes nothing.
   let none_link = h2.Link()
-  assert_eq(none_link.write("x".to_bytes()), false)
+  none_link.write("x".to_bytes()) catch e {
+    assert_eq(e.message, "the connection closed")
+  }
   assert_eq((none_link.read_within(10)? ?? "gone".to_bytes()).to_string() ?? "", "gone")
   assert_eq(none_link.peer(), "")
   none_link.close()

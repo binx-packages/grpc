@@ -422,6 +422,94 @@ fn test_health_watchers_that_leave() -> ! {
   r.stop()
 }
 
+// ---------------------------------------------------------------- the other side stands still
+
+// Its connection is open, and nobody reads it. With `polite`, it said hello
+// first: it takes as much as anyone wants to send, by HTTP/2's own rules.
+fn frozen(l: net.Listener, polite: Bool) {
+  match l.accept() {
+    some(c) -> {
+      if polite {
+        // SETTINGS_INITIAL_WINDOW_SIZE is setting 4.
+        let windows = Bytes.from_list([0, 4, 127, 255, 255, 255]) ?? panic("not bytes")
+        let more = Bytes.from_list([127, 0, 0, 0]) ?? panic("not bytes")
+        c.write_bytes(h2.frame_bytes(h2.SETTINGS, 0, 0, windows) + h2.frame_bytes(h2.WINDOW_UPDATE, 0, 0, more))
+      }
+      time.sleep(60_000)
+      c.close()
+    }
+    none -> {}
+  }
+}
+
+fn test_a_server_that_stands_still() -> ! {
+  let big = "x".repeat(20_000_000).to_bytes()
+  for http1 in [false, true] {
+    let l = net.listen(27753) ?? panic("can't listen")
+    let there = spawn frozen(l, not http1)
+    var d = grpc.dial("localhost:27753").keepalive(0, 300)
+    if http1 {
+      d = d.protocol(grpc.CONNECT).http1()
+    }
+    let client = d.connect()?
+    let start = time.now_ms()
+    let why = said(client.call("/shop.Orders/Echo", big))
+    assert(why.starts_with("UNAVAILABLE: "), why)
+    assert(time.now_ms() - start < 5_000, why)
+    client.close()
+    there.stop()
+    let _ = there.wait()
+    l.close_listener()
+  }
+}
+
+fn test_a_link_waits_as_long_as_it_should() -> ! {
+  let l = net.listen(27754) ?? panic("can't listen")
+  let big = "x".repeat(20_000_000).to_bytes()
+  let mine = net.connect("localhost", 27754) ?? panic("can't connect")
+  let theirs = l.accept() ?? panic("nobody came")
+  // A slow one gets everything, in more time than one piece may take.
+  let reader = spawn slowly(theirs, big.len())
+  let start = time.now_ms()
+  h2.Link(plain: mine, patience: 200).write(big)
+  assert(time.now_ms() - start > 200)
+  let _ = reader.wait()
+  // One that stands still is let go, and without a limit it's waited for.
+  let other = net.connect("localhost", 27754) ?? panic("can't connect")
+  let still = l.accept() ?? panic("nobody came")
+  h2.Link(plain: other, patience: 200).write(big) catch e {
+    assert_eq(e.message, "the other side took nothing for 200 ms: the connection is lost")
+  }
+  assert(not other.write_bytes("x".to_bytes()))
+  let last = net.connect("localhost", 27754) ?? panic("can't connect")
+  let nobody = l.accept() ?? panic("nobody came")
+  let p = spawn sends(h2.Link(plain: last, patience: 0), big)
+  time.sleep(400)
+  assert(not p.ended())
+  p.stop()
+  let _ = p.wait()
+  still.close()
+  nobody.close()
+  l.close_listener()
+}
+
+fn sends(l: h2.Link, data: Bytes) {
+  l.write(data) catch _ {}
+}
+
+fn slowly(c: net.Conn, all: Int) {
+  var got = 0
+  while got < all {
+    match c.read_bytes() {
+      some(b) -> {
+        got += b.len()
+        time.sleep(2)
+      }
+      none -> return
+    }
+  }
+}
+
 // ---------------------------------------------------------------- stopping
 
 // A connection that arrives while the server stops is closed.

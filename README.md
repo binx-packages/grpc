@@ -200,7 +200,7 @@ Which methods have no side effects comes from the `.proto` file: `option idempot
 | `metadata(name, value)` | Headers sent with every call |
 | `retry(attempts, codes)` | Calls failing with these codes are tried again, waiting longer each time |
 | `wait_for_ready()` | While the server is down, calls wait for it (until their deadline) instead of failing at once |
-| `keepalive(every_ms, timeout_ms)` | PINGs on an idle connection; one that doesn't answer is made again |
+| `keepalive(every_ms, timeout_ms)` | PINGs on an idle connection; one that doesn't answer within `timeout_ms` is made again. So is one whose other side takes nothing of what's sent to it for that long, also without PINGs: a computer that hangs keeps its connections open (`keepalive(0, 20_000)` unless you say otherwise; a `timeout_ms` of 0 is no limit) |
 | `connect_timeout(ms)`, `max_receive(bytes)`, `max_send(bytes)`, `compress()`, `user_agent(text)` | |
 | `max_calls_per_connection(n)` | A new connection after `n` calls, so calls spread again over the servers behind one address |
 | `intercept(f)`, `intercept_stream(f)` | Code around every call: tokens, logging, tracing |
@@ -222,7 +222,7 @@ A lost connection is made again for the next call, waiting longer between failed
 | `health()` | The standard health service (`grpc.health.v1`), with `Running.set_serving` |
 | `reflection(descriptors)` | Server reflection (v1 and v1alpha), so grpcurl, Postman and Evans list and call the methods |
 | `max_streams(n)`, `max_receive(bytes)`, `max_send(bytes)`, `compress()` | |
-| `keepalive(every_ms, timeout_ms)`, `max_idle(ms)`, `max_age(ms)`, `grace_period(ms)` | Connection lifetimes, as Go's keepalive.ServerParameters |
+| `keepalive(every_ms, timeout_ms)`, `max_idle(ms)`, `max_age(ms)`, `grace_period(ms)` | Connection lifetimes, as Go's keepalive.ServerParameters. A client that takes nothing of its answer for `timeout_ms` is let go too (20 seconds) |
 | `intercept(f)`, `intercept_stream(f)` | Code around every call; `Context.with(name, value)` passes values on. The same interceptors run for gRPC, gRPC-Web and Connect |
 | `registry(r)` | The types: clients may then send JSON, and Connect's GET is refused (405) for methods with side effects |
 | `without_connect()`, `without_grpc_web()`, `without_http1()` | Turn a protocol off (its requests get 415), or HTTP/1.1 (the port then speaks HTTP/2 only) |
