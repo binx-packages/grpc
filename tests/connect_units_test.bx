@@ -7,6 +7,10 @@
 import base64
 import fs
 import grpc
+import client.{engine}
+import messages.{codecs}
+import protocols.{connect_rpc, framing}
+import server.{answering}
 import protocols.h1
 import protobuf
 
@@ -28,7 +32,7 @@ fn test_codes_names_and_http_statuses() -> ! {
   // An HTTP status without a Connect error says what it can.
   var codes: List[String] = []
   for st in [400, 401, 403, 404, 429, 502, 503, 504, 418] {
-    codes.push("{grpc.connect_http_code(st)}")
+    codes.push("{connect_rpc.connect_http_code(st)}")
   }
   assert_eq(codes.join(","), "13,16,7,12,14,14,14,14,2")
 
@@ -42,8 +46,8 @@ fn test_codes_names_and_http_statuses() -> ! {
 
 fn test_error_json_both_ways() -> ! {
   // No details, broken details, an Any without a type URL's slash.
-  assert_eq(grpc.connect_error_json(grpc.NOT_FOUND, "", ""), "\{\"code\":\"not_found\"\}")
-  assert_eq(grpc.connect_error_json(grpc.NOT_FOUND, "gone", base64.encode(Bytes.from_list([0]) ?? "".to_bytes())), "\{\"code\":\"not_found\",\"message\":\"gone\"\}")
+  assert_eq(connect_rpc.connect_error_json(grpc.NOT_FOUND, "", ""), "\{\"code\":\"not_found\"\}")
+  assert_eq(connect_rpc.connect_error_json(grpc.NOT_FOUND, "gone", base64.encode(Bytes.from_list([0]) ?? "".to_bytes())), "\{\"code\":\"not_found\",\"message\":\"gone\"\}")
   var any = protobuf.writer()
   any.string(1, "shop.v1.Got")
   any.bytes(2, "hi".to_bytes())
@@ -53,27 +57,27 @@ fn test_error_json_both_ways() -> ! {
   st.int(3, 7)
   var broken_any = protobuf.writer()
   broken_any.bytes(3, Bytes.from_list([255]) ?? "".to_bytes())
-  assert_eq(grpc.details_json(base64.encode(st.done())), "\{\"type\":\"shop.v1.Got\",\"value\":\"aGk\"\}")
-  assert_eq(grpc.details_json(base64.encode(broken_any.done())), "")
+  assert_eq(connect_rpc.details_json(base64.encode(st.done())), "\{\"type\":\"shop.v1.Got\",\"value\":\"aGk\"\}")
+  assert_eq(connect_rpc.details_json(base64.encode(broken_any.done())), "")
 
   // Reading: not an object, a code that isn't text, an unknown one.
   let doc = protobuf.parse_json("[1, \{\"code\": 5, \"message\": 7\}, \{\"code\": \"teapot\", \"details\": [\{\}]\}]")?
   let kids = doc.node(doc.root()).kids
-  match grpc.read_connect_error(doc, kids[0], grpc.UNKNOWN) {
+  match connect_rpc.read_connect_error(doc, kids[0], grpc.UNKNOWN) {
     some(_) -> panic("a number read as an error")
     none -> {}
   }
-  let five = grpc.read_connect_error(doc, kids[1], grpc.INTERNAL) ?? panic("no error")
+  let five = connect_rpc.read_connect_error(doc, kids[1], grpc.INTERNAL) ?? panic("no error")
   assert_eq("{five.code} {five.text}", "13 ")
-  let tea = grpc.read_connect_error(doc, kids[2], grpc.UNAVAILABLE) ?? panic("no error")
+  let tea = connect_rpc.read_connect_error(doc, kids[2], grpc.UNAVAILABLE) ?? panic("no error")
   assert_eq(tea.code, grpc.UNAVAILABLE)
   assert_eq(tea.details != "", true)
 
   // Metadata as JSON, and back.
-  assert_eq(grpc.metadata_json(["x-a", "1", "x-a", "2", "x-b", "3"]), "\{\"x-a\":[\"1\",\"2\"],\"x-b\":[\"3\"]\}")
+  assert_eq(connect_rpc.metadata_json(["x-a", "1", "x-a", "2", "x-b", "3"]), "\{\"x-a\":[\"1\",\"2\"],\"x-b\":[\"3\"]\}")
   let m = protobuf.parse_json("\{\"X-A\": [\"1\", \"2\"]\}")?
-  assert_eq(grpc.metadata_from_json(m, m.root()).join(","), "x-a,1,x-a,2")
-  assert_eq(grpc.end_json(grpc.OK, "", "", []), "\{\}")
+  assert_eq(connect_rpc.metadata_from_json(m, m.root()).join(","), "x-a,1,x-a,2")
+  assert_eq(engine.end_json(grpc.OK, "", "", []), "\{\}")
 }
 
 fn test_content_types_and_queries() -> ! {
@@ -82,49 +86,49 @@ fn test_content_types_and_queries() -> ! {
   let g = grpc.GRPC
   var got: List[String] = []
   for x in [
-    grpc.content_type_code(c, "application/proto", false, false),
-    grpc.content_type_code(c, "application/json", false, false),
-    grpc.content_type_code(c, "text/html", false, false),
-    grpc.content_type_code(c, "application/connect+json", false, true),
-    grpc.content_type_code(c, "application/json; charset=latin1", true, false),
-    grpc.content_type_code(w, "application/grpc-web+json", false, false),
-    grpc.content_type_code(w, "application/grpc", false, false),
-    grpc.content_type_code(g, "application/grpc-web", false, false),
-    grpc.content_type_code(g, "application/grpc", true, false),
-    grpc.content_type_code(g, "application/grpc+json", true, false),
+    codecs.content_type_code(c, "application/proto", false, false),
+    codecs.content_type_code(c, "application/json", false, false),
+    codecs.content_type_code(c, "text/html", false, false),
+    codecs.content_type_code(c, "application/connect+json", false, true),
+    codecs.content_type_code(c, "application/json; charset=latin1", true, false),
+    codecs.content_type_code(w, "application/grpc-web+json", false, false),
+    codecs.content_type_code(w, "application/grpc", false, false),
+    codecs.content_type_code(g, "application/grpc-web", false, false),
+    codecs.content_type_code(g, "application/grpc", true, false),
+    codecs.content_type_code(g, "application/grpc+json", true, false),
   ] {
     got.push("{x}")
   }
   assert_eq(got.join(","), "0,13,2,13,13,13,2,2,13,0")
-  assert_eq(grpc.media_type(" Application/JSON ; charset=utf-8"), "application/json")
-  assert_eq(grpc.charset_ok("application/json; foo; charset=utf8"), true)
+  assert_eq(codecs.media_type(" Application/JSON ; charset=utf-8"), "application/json")
+  assert_eq(answering.charset_ok("application/json; foo; charset=utf8"), true)
 
-  assert_eq(grpc.query_pairs("a=1&b&&c=x+y%21").join("|"), "a|1|b||c|x y!")
-  assert_eq(grpc.query_escape("Lévis \{1\}~-_."), "L%C3%A9vis%20%7B1%7D~-_.")
-  assert_eq(grpc.read_trailer_block("grpc-status: 0\r\nbroken\r\nX-A: b\r\n".to_bytes()).join(","), "grpc-status,0,x-a,b")
+  assert_eq(connect_rpc.query_pairs("a=1&b&&c=x+y%21").join("|"), "a|1|b||c|x y!")
+  assert_eq(connect_rpc.query_escape("Lévis \{1\}~-_."), "L%C3%A9vis%20%7B1%7D~-_.")
+  assert_eq(framing.read_trailer_block("grpc-status: 0\r\nbroken\r\nX-A: b\r\n".to_bytes()).join(","), "grpc-status,0,x-a,b")
 }
 
 fn test_codecs() -> ! {
   let r = types()?
   // JSON without a registry can't be spoken; proto can.
-  match grpc.codec_for(true, none, "/shop.v1.Shop/Get") {
+  match codecs.codec_for(true, none, "/shop.v1.Shop/Get") {
     some(_) -> panic("JSON without types")
     none -> {}
   }
-  match grpc.codec_for(true, r, "/shop.v1.Shop/Nope") {
+  match codecs.codec_for(true, r, "/shop.v1.Shop/Nope") {
     some(_) -> panic("JSON for a method it doesn't know")
     none -> {}
   }
-  let plain = grpc.codec_for(false, r, "/shop.v1.Shop/Nope") ?? panic("no codec")
+  let plain = codecs.codec_for(false, r, "/shop.v1.Shop/Nope") ?? panic("no codec")
   assert_eq(plain.name(), "proto")
-  let bare = grpc.codec_for(false, none, "/x/y") ?? panic("no codec")
+  let bare = codecs.codec_for(false, none, "/x/y") ?? panic("no codec")
   assert_eq((bare.out("x", "hi".to_bytes())?).to_string() ?? "", "hi")
 
   // JSON with types it doesn't have, or no registry, passes as it is.
   let lost = grpc.Codec(json: true)
   assert_eq((lost.out("x", "hi".to_bytes())?).to_string() ?? "", "hi")
   assert_eq((lost.back("x", "hi".to_bytes())?).to_string() ?? "", "hi")
-  let json = grpc.codec_for(true, r, "/shop.v1.Shop/Get") ?? panic("no codec")
+  let json = codecs.codec_for(true, r, "/shop.v1.Shop/Get") ?? panic("no codec")
   assert_eq(json.name(), "json")
   match json.back(json.input, Bytes.from_list([255]) ?? "".to_bytes()) {
     ok(_) -> panic("bytes that aren't text read as JSON")
