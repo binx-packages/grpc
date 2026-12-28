@@ -520,7 +520,7 @@ fn goaway_first(l: net.Listener) {
   }
   let goaway = Bytes.from_list([0, 0, 8, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]) ?? "".to_bytes()
   c.write_bytes(goaway)
-  let _ = c.read_bytes_within(5000) ?? none
+  let _ = c.read_bytes_within(5000) catch _ { none }
   c.close()
   let c2 = l.accept() ?? panic("no second connection")
   let arrivals: Channel[h2.Arrival] = channel(10)
