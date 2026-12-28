@@ -31,7 +31,7 @@ fn put(_c: grpc.Context, b: Bytes) -> Bytes! {
 fn main() {
   let args = os.args()
   let port = (if args.len() > 0 { args[0] } else { "27601" }).to_int() ?? 27601
-  let shop = fs.read_bytes("../testdata/connect/shop.desc") catch e {
+  let shop = fs.read_bytes("../tests/data/connect/shop.desc") catch e {
     print(e.message)
     return
   }

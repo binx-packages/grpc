@@ -330,7 +330,7 @@ The configurations leave out what the package doesn't do: bidirectional streams 
 ./test.sh
 ```
 
-Every line of `grpc.bx`, `h1.bx` (HTTP/1.1), `h2.bx` (HTTP/2) and `hpack.bx` (HTTP/2's header compression) runs in the tests: 100% coverage is required. The Connect and gRPC-Web tests call every way there is (protocol, HTTP version, codec, compression), send HTTP/1.1 requests written by hand, and answer the client with fake servers that break the rules (cut bodies, broken JSON, wrong statuses, missing end messages). They include RFC 7541's examples byte for byte, raw HTTP/2 peers that break every rule on purpose, servers and clients that answer gRPC badly, TLS, and a server stopped by TERM. `testdata/tls` holds test certificates only ([what they are](testdata/tls/README.md)); `testdata/make.sh` remakes the reflection descriptors with Google's protoc.
+Every line of `grpc.bx`, `h1.bx` (HTTP/1.1), `h2.bx` (HTTP/2) and `hpack.bx` (HTTP/2's header compression) runs in the tests: 100% coverage is required. The Connect and gRPC-Web tests call every way there is (protocol, HTTP version, codec, compression), send HTTP/1.1 requests written by hand, and answer the client with fake servers that break the rules (cut bodies, broken JSON, wrong statuses, missing end messages). They include RFC 7541's examples byte for byte, raw HTTP/2 peers that break every rule on purpose, servers and clients that answer gRPC badly, TLS, and a server stopped by TERM. `tests/data/tls` holds test certificates only ([what they are](tests/data/tls/README.md)); `tests/data/make.sh` remakes the reflection descriptors with Google's protoc.
 
 ## License
 

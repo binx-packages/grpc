@@ -54,7 +54,7 @@ fn percentile(counts: Map[Int, Int], total: Int, p: Int) -> Int {
 fn main() -> ! {
   let a = os.args()
   let port = a[0]
-  let shop = protobuf.registry([fs.read_bytes("../testdata/connect/shop.desc")?])?
+  let shop = protobuf.registry([fs.read_bytes("../tests/data/connect/shop.desc")?])?
   var d = grpc.dial("localhost:{port}").protocol(grpc.CONNECT).registry(shop)
   if a[1] == "json" {
     d = d.json()

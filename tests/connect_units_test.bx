@@ -11,7 +11,7 @@ import h1
 import protobuf
 
 fn types() -> protobuf.Registry! {
-  protobuf.registry([fs.read_bytes("testdata/connect/shop.desc")?])
+  protobuf.registry([fs.read_bytes("tests/data/connect/shop.desc")?])
 }
 
 fn test_codes_names_and_http_statuses() -> ! {

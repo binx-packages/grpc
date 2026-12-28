@@ -198,21 +198,21 @@ fn http1_only(l: tls.Listener) {
 }
 
 fn test_a_tls_server_without_http2() -> ! {
-  let l = tls.listen_using(27737, "testdata/tls/server.pem", "testdata/tls/server.key", "", ["http/1.1"])?
+  let l = tls.listen_using(27737, "tests/data/tls/server.pem", "tests/data/tls/server.key", "", ["http/1.1"])?
   spawn http1_only(l)
-  let got = connected(grpc.dial("localhost:27737").secure().ca_file("testdata/tls/ca.pem").connect())
+  let got = connected(grpc.dial("localhost:27737").secure().ca_file("tests/data/tls/ca.pem").connect())
   // No protocol in common: the handshake ends (RFC 7301).
   assert_eq(got.starts_with("UNAVAILABLE: can't connect to localhost:27737 with TLS: "), true)
 }
 
 fn test_a_broken_handshake_doesnt_stop_the_server() -> ! {
-  let r = grpc.server().unary("/shop.Orders/Echo", echo).start_tls(27738, "testdata/tls/server.pem", "testdata/tls/server.key")?
+  let r = grpc.server().unary("/shop.Orders/Echo", echo).start_tls(27738, "tests/data/tls/server.pem", "tests/data/tls/server.key")?
   // Plain text to a TLS server: its handshake fails, the server goes on.
   let c = net.connect("localhost", 27738) ?? panic("can't connect")
   c.write("hello\r\n\r\n")
   c.close()
   time.sleep(100)
-  let client = grpc.dial("localhost:27738").secure().ca_file("testdata/tls/ca.pem").connect()?
+  let client = grpc.dial("localhost:27738").secure().ca_file("tests/data/tls/ca.pem").connect()?
   assert_eq(said(client.call("/shop.Orders/Echo", "ok".to_bytes())), "ok")
   client.close()
   r.stop()
@@ -531,7 +531,7 @@ fn test_a_connection_while_stopping() -> ! {
 
 fn serving(port: Int, secure: Bool, done: Channel[String]) {
   let srv = grpc.server().unary("/shop.Orders/Echo", echo)
-  let r = if secure { srv.serve_tls(port, "testdata/tls/server.pem", "testdata/tls/server.key") } else { srv.serve(port) }
+  let r = if secure { srv.serve_tls(port, "tests/data/tls/server.pem", "tests/data/tls/server.key") } else { srv.serve(port) }
   match r {
     ok -> done.send("stopped {port}")
     err(e) -> done.send("failed {port}: {e.message}")
@@ -562,7 +562,7 @@ fn test_serve_stops_on_term() -> ! {
   spawn serving(27749, true, done)
   // Up: a call works on each.
   assert_eq(up(grpc.dial("localhost:27748")), true)
-  assert_eq(up(grpc.dial("localhost:27749").secure().ca_file("testdata/tls/ca.pem")), true)
+  assert_eq(up(grpc.dial("localhost:27749").secure().ca_file("tests/data/tls/ca.pem")), true)
   time.sleep(100)   // and each listens for the signal
   // TERM, as from `kill`, Docker or a system shutdown: both stop.
   command.new("kill").args(["-TERM", "{os.pid()}"]).run()?

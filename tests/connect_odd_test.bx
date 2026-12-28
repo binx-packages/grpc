@@ -117,7 +117,7 @@ let WEB = "content-type: application/grpc-web+proto\r\n"
 let STREAM = "content-type: application/connect+proto\r\n"
 
 fn types() -> protobuf.Registry! {
-  protobuf.registry([fs.read_bytes("testdata/connect/shop.desc")?])
+  protobuf.registry([fs.read_bytes("tests/data/connect/shop.desc")?])
 }
 
 // How a call ended: "code message", or "ok <bytes>".

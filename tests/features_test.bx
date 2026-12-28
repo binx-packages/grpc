@@ -299,8 +299,8 @@ fn ask_reflection(s: grpc.Stream, request: Bytes) -> String {
 }
 
 fn test_reflection_answers_what_the_server_offers() -> ! {
-  let money = fs.read_bytes("testdata/reflect/money.desc")?
-  let orders = fs.read_bytes("testdata/reflect/orders.desc")?
+  let money = fs.read_bytes("tests/data/reflect/money.desc")?
+  let orders = fs.read_bytes("tests/data/reflect/orders.desc")?
   let srv = grpc.server().unary("/shop.Orders/Get", echo).health().reflection([orders, money]).start(27439)?
   let api = grpc.connect("127.0.0.1:27439")?
 
@@ -363,26 +363,26 @@ fn test_reflection_answers_what_the_server_offers() -> ! {
 // ------------------------------------------------------------ TLS
 
 fn test_tls_and_client_certificates() -> ! {
-  let srv = grpc.server().unary("/shop.Orders/Echo", echo).start_tls(27441, "testdata/tls/server.pem", "testdata/tls/server.key")?
-  let api = grpc.dial("localhost:27441").secure().ca_file("testdata/tls/ca.pem").connect()?
+  let srv = grpc.server().unary("/shop.Orders/Echo", echo).start_tls(27441, "tests/data/tls/server.pem", "tests/data/tls/server.key")?
+  let api = grpc.dial("localhost:27441").secure().ca_file("tests/data/tls/ca.pem").connect()?
   assert_eq(text(api.call("/shop.Orders/Echo", "chiffré".to_bytes())), "chiffré")
   // A client certificate is shown even if this server doesn't ask.
   let with_cert = grpc.dial("localhost:27441")
     .secure()
-    .ca_file("testdata/tls/ca.pem")
-    .client_cert("testdata/tls/client.pem", "testdata/tls/client.key")
+    .ca_file("tests/data/tls/ca.pem")
+    .client_cert("tests/data/tls/client.pem", "tests/data/tls/client.key")
     .authority("orders.montreal")
     .connect()?
   assert_eq(text(with_cert.call("/shop.Orders/Echo", "ok".to_bytes())), "ok")
 
   // A server this client doesn't trust.
-  match grpc.dial("localhost:27441").secure().ca_file("testdata/tls/stranger-ca.pem").connect() {
+  match grpc.dial("localhost:27441").secure().ca_file("tests/data/tls/stranger-ca.pem").connect() {
     ok(_) -> panic("it connected")
     err(e) -> assert_eq(grpc.code_of(e), grpc.UNAVAILABLE)
   }
   // TLS against a plain server, and the other way.
   let plain = grpc.server().unary("/shop.Orders/Echo", echo).start(27442)?
-  match grpc.dial("localhost:27442").secure().ca_file("testdata/tls/ca.pem").connect_timeout(1000).connect() {
+  match grpc.dial("localhost:27442").secure().ca_file("tests/data/tls/ca.pem").connect_timeout(1000).connect() {
     ok(_) -> panic("it connected")
     err(e) -> assert_eq(grpc.code_of(e), grpc.UNAVAILABLE)
   }
@@ -390,7 +390,7 @@ fn test_tls_and_client_certificates() -> ! {
   with_cert.close()
   plain.stop()
   srv.stop()
-  match grpc.server().start_tls(27443, "testdata/tls/nope.pem", "testdata/tls/server.key") {
+  match grpc.server().start_tls(27443, "tests/data/tls/nope.pem", "tests/data/tls/server.key") {
     ok(_) -> panic("it started")
     err(_) -> {}
   }
@@ -402,24 +402,24 @@ fn test_mutual_tls_tells_who_calls() -> ! {
   }
   let srv = grpc.server()
     .unary("/shop.Orders/Who", who)
-    .client_ca("testdata/tls/client-ca.pem")
-    .start_tls(27470, "testdata/tls/server.pem", "testdata/tls/server.key")?
+    .client_ca("tests/data/tls/client-ca.pem")
+    .start_tls(27470, "tests/data/tls/server.pem", "tests/data/tls/server.key")?
   let known = grpc.dial("localhost:27470")
     .secure()
-    .ca_file("testdata/tls/ca.pem")
-    .client_cert("testdata/tls/client.pem", "testdata/tls/client.key")
+    .ca_file("tests/data/tls/ca.pem")
+    .client_cert("tests/data/tls/client.pem", "tests/data/tls/client.key")
     .connect()?
   assert_eq(text(known.call("/shop.Orders/Who", "".to_bytes())), "CN=montreal-payments")
 
   // Without a certificate, or with one from another authority: refused.
-  match grpc.dial("localhost:27470").secure().ca_file("testdata/tls/ca.pem").connect_timeout(2000).connect() {
+  match grpc.dial("localhost:27470").secure().ca_file("tests/data/tls/ca.pem").connect_timeout(2000).connect() {
     ok(c) -> assert_eq(code(c.call("/shop.Orders/Who", "".to_bytes())), grpc.UNAVAILABLE)
     err(e) -> assert_eq(grpc.code_of(e), grpc.UNAVAILABLE)
   }
   let stranger = grpc.dial("localhost:27470")
     .secure()
-    .ca_file("testdata/tls/ca.pem")
-    .client_cert("testdata/tls/stranger-client.pem", "testdata/tls/client.key")
+    .ca_file("tests/data/tls/ca.pem")
+    .client_cert("tests/data/tls/stranger-client.pem", "tests/data/tls/client.key")
     .connect_timeout(2000)
   match stranger.connect() {
     ok(c) -> assert_eq(code(c.call("/shop.Orders/Who", "".to_bytes())), grpc.UNAVAILABLE)
@@ -436,7 +436,7 @@ fn test_mutual_tls_tells_who_calls() -> ! {
   plain.stop()
 
   // An authority file that can't be read stops the start.
-  match grpc.server().client_ca("testdata/tls/nope.pem").start_tls(27472, "testdata/tls/server.pem", "testdata/tls/server.key") {
+  match grpc.server().client_ca("tests/data/tls/nope.pem").start_tls(27472, "tests/data/tls/server.pem", "tests/data/tls/server.key") {
     ok(_) -> panic("it started")
     err(_) -> {}
   }

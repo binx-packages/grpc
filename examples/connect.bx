@@ -1,6 +1,6 @@
 /*
   connect.bx: one server for Connect, gRPC and gRPC-Web, and a client of
-  each kind. shop.desc is testdata/connect/shop.proto, compiled by protoc
+  each kind. shop.desc is tests/data/connect/shop.proto, compiled by protoc
   (`protoc --descriptor_set_out=shop.desc --include_imports shop.proto`).
 
     binx run connect.bx

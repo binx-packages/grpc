@@ -20,7 +20,7 @@ let PUT = "/shop.v1.Shop/Put"
 let GET = "/shop.v1.Shop/Get"
 
 fn types() -> protobuf.Registry! {
-  protobuf.registry([fs.read_bytes("testdata/connect/shop.desc")?])
+  protobuf.registry([fs.read_bytes("tests/data/connect/shop.desc")?])
 }
 
 fn ask(city: String, cents: Int) -> Bytes {

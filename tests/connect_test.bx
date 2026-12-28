@@ -20,10 +20,10 @@ let WATCH = "/shop.v1.Shop/Watch"
 let UPLOAD = "/shop.v1.Shop/Upload"
 let CHAT = "/shop.v1.Shop/Chat"
 
-// testdata/connect/shop.proto's types (Google's protoc keeps Get's
+// tests/data/connect/shop.proto's types (Google's protoc keeps Get's
 // NO_SIDE_EFFECTS).
 fn types() -> protobuf.Registry! {
-  protobuf.registry([fs.read_bytes("testdata/connect/shop.desc")?])
+  protobuf.registry([fs.read_bytes("tests/data/connect/shop.desc")?])
 }
 
 // A shop.v1.Ask.
