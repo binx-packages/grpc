@@ -1,7 +1,7 @@
 // HPACK (RFC 7541), checked against the RFC's own examples (Appendix C),
 // and every way a header block can be broken.
 
-import hpack
+import protocols.hpack
 
 // ---------------------------------------------------------------- helpers
 

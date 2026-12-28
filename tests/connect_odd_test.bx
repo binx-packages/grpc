@@ -10,8 +10,8 @@
 import fs
 import grpc
 import gzip
-import h1
-import h2
+import protocols.h1
+import protocols.h2
 import net
 import protobuf
 import time

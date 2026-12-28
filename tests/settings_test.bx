@@ -6,7 +6,7 @@
 
 import command
 import grpc
-import h2
+import protocols.h2
 import net
 import os
 import process

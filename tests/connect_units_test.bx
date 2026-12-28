@@ -7,7 +7,7 @@
 import base64
 import fs
 import grpc
-import h1
+import protocols.h1
 import protobuf
 
 fn types() -> protobuf.Registry! {

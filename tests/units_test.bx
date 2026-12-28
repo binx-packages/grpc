@@ -4,7 +4,7 @@
 import base64
 import gzip
 import grpc
-import h2
+import protocols.h2
 import process
 import time
 

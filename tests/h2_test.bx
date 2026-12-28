@@ -2,8 +2,8 @@
 // or hostile peer may send, and what the protocol says must happen. Well
 // behaved peers (gRPC's own, in calls_test.bx) never send most of these.
 
-import h2
-import hpack
+import protocols.h2
+import protocols.hpack
 import net
 import process
 import time
