@@ -27,6 +27,8 @@ type Server {
   max_in: Int = 4194304
   max_out: Int = -1
   streams_limit: Int = 100
+  cancelled_limit: Int = 1000
+  metadata_limit: Int = 65536
   ping_every: Int = 0
   ping_limit: Int = 20000
   idle_limit: Int = 0
@@ -192,6 +194,23 @@ type Server {
   fn max_streams(self, n: Int) -> Server {
     var s = self
     s.streams_limit = n
+    s
+  }
+
+  // The most bytes of metadata a call may bring over HTTP/2, unfolded (64 KB
+  // without it; 0: any number). A call with more fails with RESOURCE_EXHAUSTED.
+  fn max_metadata(self, bytes: Int) -> Server {
+    var s = self
+    s.metadata_limit = bytes
+    s
+  }
+
+  // A connection that cancels this many calls more than it lets end is closed
+  // (1000 without it; 0: any number). A call that ends well makes up for one
+  // cancelled, and so do 30 milliseconds.
+  fn max_cancelled(self, n: Int) -> Server {
+    var s = self
+    s.cancelled_limit = n
     s
   }
 

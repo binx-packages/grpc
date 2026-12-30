@@ -222,6 +222,8 @@ A lost connection is made again for the next call, waiting longer between failed
 | `health()` | The standard health service (`grpc.health.v1`), with `Running.set_serving` |
 | `reflection(descriptors)` | Server reflection (v1 and v1alpha), so grpcurl, Postman and Evans list and call the methods |
 | `max_streams(n)`, `max_receive(bytes)`, `max_send(bytes)`, `compress()` | |
+| `max_metadata(bytes)` | The most metadata a call may bring over HTTP/2 (64 KB, as HTTP/1.1; 0: any number); more fails with `RESOURCE_EXHAUSTED`. A client has the same setting for what answers bring: see [Strangers](#strangers) |
+| `max_cancelled(n)` | How many more calls a connection may cancel than it lets end (1000; 0: any number). One that does little else is closed: see [Strangers](#strangers) |
 | `keepalive(every_ms, timeout_ms)`, `max_idle(ms)`, `max_age(ms)`, `grace_period(ms)` | Connection lifetimes, as Go's keepalive.ServerParameters. A client that takes nothing of its answer for `timeout_ms` is let go too (20 seconds) |
 | `intercept(f)`, `intercept_stream(f)` | Code around every call; `Context.with(name, value)` passes values on. The same interceptors run for gRPC, gRPC-Web and Connect |
 | `registry(r)` | The types: clients may then send JSON, and Connect's GET is refused (405) for methods with side effects |
@@ -229,6 +231,16 @@ A lost connection is made again for the next call, waiting longer between failed
 | `require_connect_header()` | Connect requests must send `Connect-Protocol-Version: 1` (GET: `connect=v1`), as connect-go's `WithRequireConnectProtocolHeader` |
 | `compress_min(bytes)` | With `compress()`: smaller answers go uncompressed (0) |
 | `http1_idle(ms)`, `http1_head_limits(ms, bytes)` | HTTP/1.1: how long a kept-alive connection waits for its next request (2 minutes); how long a request's head may take (30 s) and how big it may be (64 KB: 431 beyond) |
+
+### Strangers
+
+A server on the open internet meets clients that want to bring it down. Three things protect it without any setting:
+
+- **Nobody can send faster than the server works.** Each connection is read only a little ahead (128 frames) of what's handled. After that the client has to wait, so a flood of messages can't fill the memory.
+- **A client that only opens calls and cancels them is let go.** Opening one costs a client nothing, and a server a process. Honest clients cancel too, so each call that ends well makes up for one cancelled, and so do 30 milliseconds. Only a connection that gets 1,000 ahead is closed (`ENHANCE_YOUR_CALM`), and its client may connect again.
+- **Metadata has a limit once it's unfolded.** HTTP/2 compresses it, and one byte can stand for a field of 4 KB: without a limit, 4 MB sent became more than 3 GB in the server's memory. A call may bring 64 KB, counted as HTTP/2 does (each name, its value and 32 bytes more). Your own calls carry larger tokens or error details? `max_metadata(262_144)`, on the server and on the client.
+
+Raise `max_cancelled` for a proxy that brings many people's calls over one connection and cancels a lot: `grpc.server().max_cancelled(10_000)`.
 
 `serve` stops gracefully on TERM or INT: no new calls, the ones under way finish (within the grace period). `Running.stop()` does the same from code; `stop_now()` doesn't wait.
 

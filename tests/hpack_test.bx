@@ -169,3 +169,24 @@ fn test_huffman_reads_every_byte_value() -> ! {
   // Nothing is nothing.
   assert_eq((h.huffman_decode("".to_bytes()) ?? from_hex("00")).len(), 0)
 }
+
+// What left the table is let go: a connection whose calls each bring a header
+// of their own (a request's number) mustn't grow for as long as it lives.
+fn test_a_table_forgets_what_left_it() -> ! {
+  let huff = hpack.huffman()
+  var t = hpack.hpack()
+  for i in 0..5_000 {
+    let block = hpack.bytes_of([64]) + hpack.hp_str("x-request") + hpack.hp_str("number {i}")
+    let d = huff.hpack_decode(t, block)
+    assert(d.ok)
+    t = d.table
+  }
+  assert(t.names.len() < 400, "{t.names.len()} kept")
+  assert_eq(t.names.len(), t.values.len())
+
+  // The newest and the oldest that fit are still where they were.
+  assert_eq(t.hp_entry(62) ?? [], ["x-request", "number 4999"])
+  let held = t.names.len() - t.first
+  assert_eq(t.hp_entry(61 + held) ?? [], ["x-request", "number {5_000 - held}"])
+  assert_eq(t.hp_entry(62 + held) ?? [], [])
+}

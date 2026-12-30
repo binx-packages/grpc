@@ -1,0 +1,325 @@
+/*
+  One client that wants to bring a server down: it sends faster than the
+  server works, or opens requests and cancels them at once ("Rapid Reset",
+  2023), or sends headers that unfold into gigabytes. Each took a server's
+  whole memory once (2026).
+
+  And honest clients, who cancel too: they must not be let go for it.
+*/
+
+import grpc
+import protocols.h2
+import protocols.hpack
+import net
+import process
+import time
+
+// ---------------------------------------------------------------- the client
+
+fn nothing() -> Bytes {
+  "".to_bytes()
+}
+
+// The headers of a call to /a/B.
+fn asking() -> Bytes {
+  hpack.hp_named(2, "POST") + hpack.hp_named(4, "/a/B") + hpack.hp_named(6, "http") + hpack.hp_named(1, "localhost") + hpack.hp_named(31, "application/grpc")
+}
+
+// `n` requests from stream `first` on, each opened and then ended by `end`.
+fn opened(first: Int, n: Int, end: fn(Int) -> Bytes) -> Bytes {
+  var all: List[Byte] = []
+  for i in 0..n {
+    let id = first + 2 * i
+    all.append(h2.frame_bytes(h2.HEADERS, h2.END_HEADERS, id, asking()))
+    all.append(end(id))
+  }
+  all.to_bytes()
+}
+
+// How a request ends: cancelled by the client...
+fn cancel(id: Int) -> Bytes {
+  h2.frame_bytes(h2.RST_STREAM, 0, id, h2.be32(h2.CANCEL))
+}
+
+// ...broken on purpose, so that the server cancels it...
+fn spoil(id: Int) -> Bytes {
+  h2.frame_bytes(h2.WINDOW_UPDATE, 0, id, h2.be32(0))
+}
+
+// ...or asked to the end: a message of no bytes.
+fn finish(id: Int) -> Bytes {
+  h2.frame_bytes(h2.DATA, h2.END_STREAM, id, hpack.bytes_of([0, 0, 0, 0, 0]))
+}
+
+// A connection to `port`, after its preface and settings.
+fn client(port: Int) -> net.Conn! {
+  let c = net.connect("127.0.0.1", port)?
+  c.write_bytes(h2.PREFACE.to_bytes() + h2.frame_bytes(h2.SETTINGS, 0, 0, nothing()))
+  c
+}
+
+/*
+  Reads until the server says goodbye (its code), or has ended `answers`
+  requests (-1). A server that does neither for 10 seconds is a failure.
+*/
+fn hear(c: net.Conn, answers: Int) -> Int! {
+  var buf = nothing()
+  var left = answers
+  while left > 0 {
+    var at = 0
+    while buf.len() - at >= 9 {
+      let n = buf.byte(at) << 16 | buf.byte(at + 1) << 8 | buf.byte(at + 2)
+      if buf.len() - at < 9 + n {
+        break
+      }
+      let kind = buf.byte(at + 3)
+      if kind == h2.GOAWAY {
+        return buf.uint32_be(at + 13)
+      }
+      if (kind == h2.HEADERS and buf.byte(at + 4) & h2.END_STREAM != 0) or (kind == h2.PING and buf.byte(at + 4) & h2.ACK != 0) {
+        left -= 1
+      }
+      at += 9 + n
+    }
+    buf = buf.slice(at, buf.len())
+    if left > 0 {
+      buf = buf + (c.read_bytes_within(10_000)? ?? return_lost()?)
+    }
+  }
+  -1
+}
+
+fn return_lost() -> Bytes! {
+  Unavailable("the server closed the connection without a word")
+}
+
+// Is the connection still there? A ping gets its answer.
+fn alive(c: net.Conn) -> Bool! {
+  c.write_bytes(h2.frame_bytes(h2.PING, 0, 0, hpack.bytes_of([1, 2, 3, 4, 5, 6, 7, 8])))
+  hear(c, 1)? == -1
+}
+
+fn echo(_c: grpc.Context, body: Bytes) -> Bytes! {
+  body
+}
+
+// ---------------------------------------------------------------- sending faster than the server works
+
+// Nobody works on what the reader hands over: it must stop reading, and go on
+// once somebody does. (A client reads its server with the same function.)
+fn test_a_flood_of_messages_waits_outside() -> ! {
+  let l = net.listen(0) ?? panic("no port")
+  let raw = net.connect("127.0.0.1", l.port)?
+  let conn = l.accept() ?? panic("no connection")
+  let inbox: Channel[h2.Event] = channel()
+  let reader = spawn h2.read_frames(h2.Link(plain: conn), inbox, false, nothing())
+
+  let ping = h2.frame_bytes(h2.PING, 0, 0, hpack.bytes_of([0, 0, 0, 0, 0, 0, 0, 0]))
+  var all: List[Byte] = []
+  for _ in 0..2_000 {
+    all.append(ping)
+  }
+  raw.write_bytes(all.to_bytes())
+
+  var frames = 0
+  var turns: List[Channel[Bool]] = []
+  while true {
+    match inbox.receive_within(500).value() {
+      some(e) -> match e {
+        In(_) -> frames += 1
+        Turn(on) -> turns.push(on)
+        _ -> panic("the reader stopped")
+      }
+      none -> break
+    }
+  }
+  assert_eq(frames, 2 * h2.TURN)
+
+  // Now somebody works: all of them arrive.
+  for on in turns {
+    on.send(true)
+  }
+  while frames < 2_000 {
+    match inbox.receive_within(5_000).value() ?? panic("only {frames} came") {
+      In(_) -> frames += 1
+      Turn(on) -> on.send(true)
+      _ -> panic("the reader stopped")
+    }
+  }
+  reader.stop()
+  raw.close()
+  l.close_listener()
+}
+
+// ---------------------------------------------------------------- opened and cancelled at once
+
+fn test_a_client_that_only_cancels_is_let_go() -> ! {
+  let srv = grpc.server().unary("/a/B", echo).start(27660)?
+  let c = client(27660)?
+  c.write_bytes(opened(1, 1_500, cancel))
+  assert_eq(hear(c, 1)?, h2.ENHANCE_YOUR_CALM)
+  c.close()
+
+  // Everybody else is served as before.
+  let honest = client(27660)?
+  honest.write_bytes(opened(1, 1, finish))
+  assert_eq(hear(honest, 1)?, -1)
+  honest.close()
+  srv.stop_now()
+}
+
+// The same trick through the server: requests so broken that it cancels them.
+fn test_a_client_that_makes_the_server_cancel_is_let_go() -> ! {
+  let srv = grpc.server().unary("/a/B", echo).max_cancelled(50).start(27661)?
+  let c = client(27661)?
+  c.write_bytes(opened(1, 200, spoil))
+  assert_eq(hear(c, 1)?, h2.ENHANCE_YOUR_CALM)
+  c.close()
+  srv.stop_now()
+}
+
+// ---------------------------------------------------------------- honest clients
+
+fn test_cancelling_now_and_then_is_fine() -> ! {
+  let srv = grpc.server().unary("/a/B", echo).max_cancelled(20).start(27662)?
+
+  // Half of its calls, a hundred in all: each that ends well makes up for one.
+  let c = client(27662)?
+  var id = 1
+  for _ in 0..10 {
+    c.write_bytes(opened(id, 10, cancel) + opened(id + 20, 10, finish))
+    assert_eq(hear(c, 10)?, -1)
+    id += 40
+  }
+  assert(alive(c)?)
+  c.close()
+
+  // And so does time.
+  let slow = client(27662)?
+  slow.write_bytes(opened(1, 20, cancel))
+  assert(alive(slow)?)
+  time.sleep(800)
+  slow.write_bytes(opened(41, 20, cancel))
+  assert(alive(slow)?)
+  slow.close()
+  srv.stop_now()
+}
+
+fn test_a_server_may_allow_any_number() -> ! {
+  let srv = grpc.server().unary("/a/B", echo).max_cancelled(0).start(27663)?
+  let c = client(27663)?
+  c.write_bytes(opened(1, 1_500, cancel))
+  assert(alive(c)?)
+  c.close()
+  srv.stop_now()
+}
+
+// ---------------------------------------------------------------- headers that unfold into gigabytes
+
+// The headers of a call, then a field of 3,900 bytes, `times` over: the first
+// is kept in the table, and a single byte brings it back.
+fn bomb(times: Int) -> Bytes {
+  asking() + hpack.bytes_of([64]) + hpack.hp_str("x-big") + hpack.hp_str("x".repeat(3_900)) + hpack.bytes_of(List.filled(times - 1, 190))
+}
+
+// The error code of the RST_STREAM that answers, or -1 for an answer.
+fn verdict(c: net.Conn, id: Int) -> Int! {
+  var buf = nothing()
+  while true {
+    var at = 0
+    while buf.len() - at >= 9 {
+      let n = buf.byte(at) << 16 | buf.byte(at + 1) << 8 | buf.byte(at + 2)
+      if buf.len() - at < 9 + n {
+        break
+      }
+      let kind = buf.byte(at + 3)
+      if buf.byte(at + 8) == id {
+        if kind == h2.RST_STREAM {
+          return buf.uint32_be(at + 9)
+        }
+        if kind == h2.HEADERS and buf.byte(at + 4) & h2.END_STREAM != 0 {
+          return -1
+        }
+      }
+      at += 9 + n
+    }
+    buf = buf.slice(at, buf.len()) + (c.read_bytes_within(10_000)? ?? return_lost()?)
+  }
+}
+
+fn test_headers_that_unfold_into_gigabytes() -> ! {
+  let srv = grpc.server().unary("/a/B", echo).start(27664)?
+  let c = client(27664)?
+  // 12 KB on the way, 40 MB unfolded.
+  c.write_bytes(h2.frame_bytes(h2.HEADERS, h2.END_HEADERS, 1, bomb(10_000)))
+  assert_eq(verdict(c, 1)?, h2.ENHANCE_YOUR_CALM)
+
+  // The connection goes on, and both sides still agree on the table: the
+  // field is there, once.
+  c.write_bytes(h2.frame_bytes(h2.HEADERS, h2.END_HEADERS, 3, asking() + hpack.bytes_of([190])) + finish(3))
+  assert_eq(verdict(c, 3)?, -1)
+
+  // Literal fields count too.
+  var long = asking()
+  for _ in 0..20 {
+    long = long + hpack.hp_new("x-big", "y".repeat(700))
+  }
+  c.write_bytes(h2.frame_bytes(h2.HEADERS, h2.END_HEADERS, 5, long) + finish(5))
+  assert_eq(verdict(c, 5)?, -1)
+  c.close()
+  srv.stop_now()
+
+  // And a server may ask for less, or for no limit.
+  let strict = grpc.server().unary("/a/B", echo).max_metadata(8_000).start(27665)?
+  let s = client(27665)?
+  s.write_bytes(h2.frame_bytes(h2.HEADERS, h2.END_HEADERS, 1, long) + finish(1))
+  assert_eq(verdict(s, 1)?, h2.ENHANCE_YOUR_CALM)
+  s.close()
+  strict.stop_now()
+
+  let open = grpc.server().unary("/a/B", echo).max_metadata(0).start(27666)?
+  let o = client(27666)?
+  o.write_bytes(h2.frame_bytes(h2.HEADERS, h2.END_HEADERS, 1, bomb(100)) + finish(1))
+  assert_eq(verdict(o, 1)?, -1)
+  o.close()
+  open.stop_now()
+}
+
+// A client is protected from its server in the same way, and says why.
+fn test_an_answer_with_too_much_metadata() -> ! {
+  let much = fn(_c: grpc.Context, _body: Bytes) -> grpc.Answer! {
+    grpc.Answer("ok".to_bytes(), trailers: grpc.Metadata(["x-much", "z".repeat(9_000)]))
+  }
+  let srv = grpc.server().unary_full("/a/B", much).start(27667)?
+  let small = grpc.dial("127.0.0.1:27667").max_metadata(4_000).connect()?
+  match small.call("/a/B", nothing()) {
+    ok(_) -> panic("it was accepted")
+    err(e) -> {
+      assert_eq(grpc.code_of(e), grpc.RESOURCE_EXHAUSTED)
+      assert(e.message.contains("metadata"), e.message)
+    }
+  }
+
+  // Over Connect, where trailers come with the headers, and in a stream.
+  let other = grpc.dial("127.0.0.1:27667").protocol(grpc.CONNECT).max_metadata(4_000).connect()?
+  match other.call("/a/B", nothing()) {
+    ok(_) -> panic("it was accepted")
+    err(e) -> assert_eq(grpc.code_of(e), grpc.RESOURCE_EXHAUSTED)
+  }
+  other.close()
+  let calls = small.stream("/a/B")?
+  calls.send(nothing())?
+  calls.close_send()
+  // The message comes first, and then the trailers that are too much.
+  assert_eq((calls.receive()? ?? nothing()).to_string(), "ok")
+  match calls.receive() {
+    ok(_) -> panic("it was accepted")
+    err(e) -> assert_eq(grpc.code_of(e), grpc.RESOURCE_EXHAUSTED)
+  }
+
+  let usual = grpc.dial("127.0.0.1:27667").connect()?
+  assert_eq(usual.call("/a/B", nothing())?.to_string(), "ok")
+  small.close()
+  usual.close()
+  srv.stop_now()
+}
