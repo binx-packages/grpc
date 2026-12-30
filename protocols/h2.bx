@@ -126,6 +126,8 @@ type Link {
   // How long the other side may take nothing of what's sent to it (0: for
   // ever).
   patience: Int = 20000
+  // How long a client has to show that it speaks the protocol (0: for ever).
+  greeting: Int = 60000
 
   // What arrived: none when the other side closed, Unavailable when
   // nothing came within `ms`.
@@ -183,8 +185,23 @@ type Link {
     }
   }
 
-  fn patient(self, ms: Int) -> Link {
+  // From here on the other side may be silent for as long as it likes: it
+  // showed that it speaks the protocol, and calls can wait for hours.
+  fn trust(self) {
+    match self.secure {
+      some(c) -> c.allow_silence(0)
+      none -> {}
+    }
+    match self.plain {
+      some(c) -> c.allow_silence(0)
+      none -> {}
+    }
+  }
+
+  // `ms` for taking what it's sent, `greeting` ms for its first bytes.
+  fn patient(self, ms: Int, greeting: Int) -> Link {
     var l = self
+    l.greeting = greeting
     l.patience = ms
     l
   }
@@ -248,7 +265,8 @@ enum Event {
   Reply(stream: Int, head: List[String], data: Bytes, tail: List[String])
 
   // A new connection, for a server's own process (never a manager's).
-  Accepted(link: Link)
+  // It keeps its place in the server until `over` hears something.
+  Accepted(link: Link, over: Channel[Bool])
 
   /*
     From Options.report to a manager that said Ended: it was forgotten,
@@ -327,6 +345,7 @@ private fn read_frames(link: Link, inbox: Channel[Event], expect_preface: Bool, 
   var preface = expect_preface
   let turns: Channel[Bool] = channel()
   var handed = 0
+  let since = time.now_ms()
 
   while true {
     if preface and buf.len() >= 24 {
@@ -336,6 +355,7 @@ private fn read_frames(link: Link, inbox: Channel[Event], expect_preface: Bool, 
       }
       buf = buf.slice(24, buf.len())
       preface = false
+      link.trust()
     }
 
     // Every whole frame in the buffer.
@@ -365,6 +385,11 @@ private fn read_frames(link: Link, inbox: Channel[Event], expect_preface: Bool, 
     }
     if at > 0 {
       buf = buf.slice(at, buf.len())
+    }
+
+    if preface and link.greeting > 0 and time.now_ms() - since > link.greeting {
+      inbox.send(Lost("the connection's preface didn't come in time", NO_ERROR))
+      return
     }
 
     // A time limit on each read, so the process can be stopped.
@@ -936,7 +961,7 @@ type Manager {
       }
       Ended(_) -> {}
       Idle(_) -> {}
-      Accepted(_) -> {}
+      Accepted(_, _) -> {}
       Forgotten -> self.forgotten = true
       Shut(now) -> {
         if now {

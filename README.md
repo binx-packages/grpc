@@ -222,6 +222,7 @@ A lost connection is made again for the next call, waiting longer between failed
 | `health()` | The standard health service (`grpc.health.v1`), with `Running.set_serving` |
 | `reflection(descriptors)` | Server reflection (v1 and v1alpha), so grpcurl, Postman and Evans list and call the methods |
 | `max_streams(n)`, `max_receive(bytes)`, `max_send(bytes)`, `compress()` | |
+| `connection_limits(net.Limits(...))` | Connections at once: 10,000 in all and 100 from one address, as for every server of BinX. `silence` is the time a client has to begin (60 seconds); then it may be quiet: see [Strangers](#strangers) |
 | `max_metadata(bytes)` | The most metadata a call may bring over HTTP/2 (64 KB, as HTTP/1.1; 0: any number); more fails with `RESOURCE_EXHAUSTED`. A client has the same setting for what answers bring: see [Strangers](#strangers) |
 | `max_cancelled(n)` | How many more calls a connection may cancel than it lets end (1000; 0: any number). One that does little else is closed: see [Strangers](#strangers) |
 | `keepalive(every_ms, timeout_ms)`, `max_idle(ms)`, `max_age(ms)`, `grace_period(ms)` | Connection lifetimes, as Go's keepalive.ServerParameters. A client that takes nothing of its answer for `timeout_ms` is let go too (20 seconds) |
@@ -234,11 +235,28 @@ A lost connection is made again for the next call, waiting longer between failed
 
 ### Strangers
 
-A server on the open internet meets clients that want to bring it down. Three things protect it without any setting:
+A server on the open internet meets clients that want to bring it down. Four things protect it without any setting:
 
 - **Nobody can send faster than the server works.** Each connection is read only a little ahead (128 frames) of what's handled. After that the client has to wait, so a flood of messages can't fill the memory.
 - **A client that only opens calls and cancels them is let go.** Opening one costs a client nothing, and a server a process. Honest clients cancel too, so each call that ends well makes up for one cancelled, and so do 30 milliseconds. Only a connection that gets 1,000 ahead is closed (`ENHANCE_YOUR_CALM`), and its client may connect again.
+- **One visitor has 100 connections at most, and all together 10,000.** A computer has only so many: without a limit, one client could take them all. One connection carries many calls at once, so an honest client needs few. Addresses of private networks (`10.x`, `192.168.x`, `127.0.0.1`) aren't counted by visitor, as a proxy in front of the server has one of those. Who connects and says nothing is let go after 60 seconds.
 - **Metadata has a limit once it's unfolded.** HTTP/2 compresses it, and one byte can stand for a field of 4 KB: without a limit, 4 MB sent became more than 3 GB in the server's memory. A call may bring 64 KB, counted as HTTP/2 does (each name, its value and 32 bytes more). Your own calls carry larger tokens or error details? `max_metadata(262_144)`, on the server and on the client.
+
+Many people behind one address, or more clients than that?
+
+```
+import grpc
+import net
+
+fn echo(_c: grpc.Context, body: Bytes) -> Bytes! {
+  body
+}
+
+fn main() -> ! {
+  let limits = net.Limits(connections: 50_000, per_visitor: 1_000)
+  grpc.server().unary("/shop.Orders/Echo", echo).connection_limits(limits).serve(8443)?
+}
+```
 
 Raise `max_cancelled` for a proxy that brings many people's calls over one connection and cancels a lot: `grpc.server().max_cancelled(10_000)`.
 

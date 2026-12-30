@@ -323,3 +323,82 @@ fn test_an_answer_with_too_much_metadata() -> ! {
   usual.close()
   srv.stop_now()
 }
+
+// ---------------------------------------------------------------- connections
+
+// A connection still there answers a ping; one that was turned away is closed.
+fn is_let_in(c: net.Conn) -> Bool {
+  alive(c) catch _ { false }
+}
+
+fn test_one_visitor_has_so_many_connections() -> ! {
+  let few = net.Limits(per_visitor: 3, private_addresses: true)
+  let srv = grpc.server().unary("/a/B", echo).connection_limits(few).start(27668)?
+  var in_there: List[net.Conn] = []
+  for _ in 0..3 {
+    let c = client(27668)?
+    assert(is_let_in(c), "one of the first three")
+    in_there.push(c)
+  }
+  // (Turned away at once: even its first bytes may not get through.)
+  let late = net.connect("127.0.0.1", 27668)?
+  assert(not is_let_in(late), "a fourth")
+  late.close()
+
+  // Whoever leaves makes room, and calls go on over the others.
+  in_there[0].close()
+  var again = false
+  for _ in 0..100 {
+    let c = net.connect("127.0.0.1", 27668)?
+    c.write_bytes(h2.PREFACE.to_bytes() + h2.frame_bytes(h2.SETTINGS, 0, 0, nothing()))
+    again = is_let_in(c)
+    c.close()
+    if again {
+      break
+    }
+    time.sleep(20)
+  }
+  assert(again, "its place is free")
+  in_there[1].write_bytes(opened(1, 1, finish))
+  assert_eq(hear(in_there[1], 1)?, -1)
+  srv.stop_now()
+}
+
+// Reads until the server hangs up; not within 8 seconds is a failure.
+fn until_closed(c: net.Conn) -> ! {
+  while true {
+    match c.read_bytes_within(8_000)? {
+      some(_) -> {}
+      none -> return
+    }
+  }
+}
+
+// Who says nothing, or only half of what begins HTTP/2, doesn't keep a place; who
+// began well may be silent.
+fn test_strangers_that_say_nothing() -> ! {
+  let srv = grpc.server().unary("/a/B", echo).connection_limits(net.Limits(silence: 1)).start(27669)?
+  let honest = client(27669)?
+  assert(is_let_in(honest))
+  let mute = net.connect("127.0.0.1", 27669)?
+  let half = net.connect("127.0.0.1", 27669)?
+  half.write("PRI * HT")
+  until_closed(mute)?
+  until_closed(half)?
+  assert(is_let_in(honest), "it was silent for as long")
+  srv.stop_now()
+
+  // The same for a server that speaks HTTP/2 only.
+  let strict = grpc.server().unary("/a/B", echo).without_http1().connection_limits(net.Limits(silence: 1)).start(27671)?
+  let quiet = net.connect("127.0.0.1", 27671)?
+  until_closed(quiet)?
+  strict.stop_now()
+}
+
+fn test_a_limit_below_nothing() {
+  let r = grpc.server().connection_limits(net.Limits(connections: -1)).start(27670)
+  match r {
+    ok(_) -> panic("it started")
+    err(e) -> assert(e.message.contains("below 0"), e.message)
+  }
+}
