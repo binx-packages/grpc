@@ -28,6 +28,7 @@ type Server {
   max_out: Int = -1
   streams_limit: Int = 100
   cancelled_limit: Int = 1000
+  quick_cancel: Int = 100
   metadata_limit: Int = 65536
   limits: net.Limits = net.Limits()
   ping_every: Int = 0
@@ -221,6 +222,15 @@ type Server {
   fn max_cancelled(self, n: Int) -> Server {
     var s = self
     s.cancelled_limit = n
+    s
+  }
+
+  // Which cancelled calls count for `max_cancelled`: those that lived for less
+  // than `ms` milliseconds (100 without it). A call that was given its time and
+  // then cancelled, as at a time limit, is no attack.
+  fn cancelled_within(self, ms: Int) -> Server {
+    var s = self
+    s.quick_cancel = ms
     s
   }
 

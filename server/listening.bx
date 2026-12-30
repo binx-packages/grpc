@@ -219,6 +219,7 @@ private fn serve_conn(s: Server, link: h2.Link, conn: Channel[h2.Event], report:
     server: true,
     max_streams: s.streams_limit,
     max_cancelled: s.cancelled_limit,
+    quick_ms: s.quick_cancel,
     max_metadata: s.metadata_limit,
     ping_every_ms: s.ping_every,
     ping_timeout_ms: s.ping_limit,

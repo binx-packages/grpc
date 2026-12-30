@@ -205,6 +205,61 @@ fn test_cancelling_now_and_then_is_fine() -> ! {
   srv.stop_now()
 }
 
+// Works for longer than anybody waits.
+fn slow(_c: grpc.Context, body: Bytes) -> Bytes! {
+  time.sleep(5_000)
+  body
+}
+
+fn left_open(_id: Int) -> Bytes {
+  nothing()
+}
+
+/*
+  A proxy brings many people's calls over one connection. When the server is
+  slow, all of them run into their time limit, and the proxy cancels hundreds in
+  a minute, none that ends well between them. It's no attacker: each call had
+  its time.
+*/
+fn test_a_proxy_whose_calls_take_too_long_is_no_attacker() -> ! {
+  let srv = grpc.server().unary("/a/B", slow).max_cancelled(20).start(27672)?
+  let proxy = client(27672)?
+  var id = 1
+  for _ in 0..4 {
+    proxy.write_bytes(opened(id, 40, left_open))
+    time.sleep(250)
+    var over = nothing()
+    for i in 0..40 {
+      over = over + cancel(id + 2 * i)
+    }
+    proxy.write_bytes(over)
+    id += 80
+  }
+  assert(alive(proxy)?)
+
+  // The same number cancelled at once is an attack.
+  proxy.write_bytes(opened(id, 40, cancel))
+  assert_eq(hear(proxy, 1)?, h2.ENHANCE_YOUR_CALM)
+  proxy.close()
+  srv.stop_now()
+}
+
+// Which calls count can be changed: here, all of them, however long they lived.
+fn test_a_server_may_count_all_cancelled_calls() -> ! {
+  let srv = grpc.server().unary("/a/B", slow).max_cancelled(20).cancelled_within(60_000).start(27673)?
+  let c = client(27673)?
+  c.write_bytes(opened(1, 40, left_open))
+  time.sleep(250)
+  var over = nothing()
+  for i in 0..40 {
+    over = over + cancel(1 + 2 * i)
+  }
+  c.write_bytes(over)
+  assert_eq(hear(c, 1)?, h2.ENHANCE_YOUR_CALM)
+  c.close()
+  srv.stop_now()
+}
+
 fn test_a_server_may_allow_any_number() -> ! {
   let srv = grpc.server().unary("/a/B", echo).max_cancelled(0).start(27663)?
   let c = client(27663)?

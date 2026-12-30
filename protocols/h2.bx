@@ -447,6 +447,8 @@ type Options {
   stream_limit: Int = 0
   // How many more streams a client may cancel than it lets end (0: any number).
   max_cancelled: Int = 1000
+  // Only those that lived for less than this many milliseconds count.
+  quick_ms: Int = 100
   // The most bytes of headers in one block, unfolded (0: any number).
   max_metadata: Int = 65536
   // Where to say that the connection takes no more streams, and the
@@ -482,10 +484,12 @@ type Stream {
   got_end: Bool
   // The process answering it, stopped if the stream is cancelled.
   owner: Process?
+  // When it was opened (time.now_ms).
+  began: Int
 }
 
 private fn new_stream(notes: Channel[Note], window: Int) -> Stream {
-  Stream(notes, window, STREAM_WINDOW, 0, empty(), false, false, [], false, false, false, false, none)
+  Stream(notes, window, STREAM_WINDOW, 0, empty(), false, false, [], false, false, false, false, none, time.now_ms())
 }
 
 // ---------------------------------------------------------------- the manager
@@ -616,12 +620,19 @@ type Manager {
     costs a client nothing and a server a process, so one that does little else
     is let go. Each that ends well makes up for one cancelled, and so do 30
     milliseconds. `false`: that was one too many, and the connection is lost.
+
+    Only those cancelled soon after they `began` count. A proxy whose calls run
+    into their time limits cancels hundreds of them, but each had its time, and
+    only `max_streams` can be open at once: that's no way to make many.
   */
-  var fn cancelled(self) -> Bool {
+  var fn cancelled(self, began: Int) -> Bool {
     if not self.options.server or self.options.max_cancelled <= 0 {
       return true
     }
     let now = time.now_ms()
+    if now - began >= self.options.quick_ms {
+      return true
+    }
     let forgiven = (now - self.given_up_at) / 30
     if forgiven > 0 {
       self.given_up = self.given_up > forgiven ? self.given_up - forgiven : 0
@@ -647,7 +658,7 @@ type Manager {
         }
         self.streams.remove(id)
         self.open_queued()
-        let _ = self.cancelled()
+        let _ = self.cancelled(st.began)
       }
       none -> {}
     }
@@ -1206,7 +1217,7 @@ type Manager {
     }
     if d.too_big {
       self.write(frame_bytes(RST_STREAM, 0, id, be32(ENHANCE_YOUR_CALM)))
-      let _ = self.cancelled()
+      let _ = self.cancelled(time.now_ms())
       return
     }
     let notes: Channel[Note] = channel()
@@ -1238,7 +1249,7 @@ type Manager {
         }
         self.streams.remove(f.stream)
         self.open_queued()
-        let _ = self.cancelled()
+        let _ = self.cancelled(st.began)
       }
       none -> {}
     }
