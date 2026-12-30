@@ -508,8 +508,9 @@ fn test_big_headers_go_in_pieces() -> ! {
 // ---------------------------------------------------------------- pings and closing
 
 fn test_pings_are_answered_and_a_silent_peer_is_lost() -> ! {
-  // Setting up takes about 400 ms, so the first ping comes after it.
-  let c = client_side(27620, h2.Options(ping_every_ms: 300, ping_timeout_ms: 400), "".to_bytes())?
+  // Setting up takes about 400 ms, and what comes meanwhile is thrown away: the first
+  // ping comes long after it, also on a slow computer.
+  let c = client_side(27620, h2.Options(ping_every_ms: 1_500, ping_timeout_ms: 400), "".to_bytes())?
   // The peer's ping is answered with the same 8 bytes.
   c.raw.write_bytes(frame(h2.PING, 0, 0, "montreal".to_bytes()))
   let heard = hear(c.raw, 150)
@@ -525,7 +526,7 @@ fn test_pings_are_answered_and_a_silent_peer_is_lost() -> ! {
   }
   assert(answered, "the ping was answered")
   // Its own pings: answered, it goes on; not answered, the connection is lost.
-  let h = hear(c.raw, 1500)
+  let h = hear(c.raw, 8_000)
   assert(pinged or h.count(h2.PING) > 0, "it pinged")
   assert(h.closed, "lost after no answer")
 }
