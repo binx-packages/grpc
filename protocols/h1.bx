@@ -801,13 +801,7 @@ private fn without_last(xs: List[Int]) -> List[Int] {
 }
 
 private fn without(xs: List[Int], x: Int) -> List[Int] {
-  var out: List[Int] = []
-  for y in xs {
-    if y != x {
-      out.push(y)
-    }
-  }
-  out
+  xs.filter(fn(y) => y != x)
 }
 
 // One client connection: its writer, and a reader for the answers.
