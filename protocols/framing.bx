@@ -153,18 +153,22 @@ fn timeout_ms(text: String) -> Int {
   if text.len() < 2 or text.len() > 9 {
     return -1
   }
-  let unit = text.slice(text.len() - 1, text.len())
-  let n = text.slice(0, text.len() - 1).to_int() ?? -1
-  if n < 0 {
-    return -1
+  // (Byte by byte: a stranger may end it with a longer letter.)
+  var n = 0
+  for i in 0..text.len() - 1 {
+    let c = text.byte(i)
+    if c < 48 or c > 57 {
+      return -1
+    }
+    n = n * 10 + c - 48
   }
-  match unit {
-    "H" -> n * 3600000
-    "M" -> n * 60000
-    "S" -> n * 1000
-    "m" -> n
-    "u" -> (n + 999) / 1000
-    "n" -> (n + 999999) / 1000000
+  match text.byte(text.len() - 1) {
+    72 -> n * 3600000              // H
+    77 -> n * 60000                // M
+    83 -> n * 1000                 // S
+    109 -> n                       // m
+    117 -> (n + 999) / 1000        // u
+    110 -> (n + 999999) / 1000000  // n
     _ -> -1
   }
 }

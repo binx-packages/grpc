@@ -207,7 +207,7 @@ fn test_timeouts_in_every_unit() -> ! {
   assert_eq(framing.timeout_ms("5m"), 5)
   assert_eq(framing.timeout_ms("1500u"), 2)
   assert_eq(framing.timeout_ms("1n"), 1)
-  for bad in ["", "5", "123456789m", "5x", "-5m", "am"] {
+  for bad in ["5é", "é", "漢", "1漢S", "+5S", "-5S", "", "5", "123456789m", "5x", "-5m", "am"] {
     assert_eq(framing.timeout_ms(bad), -1)
   }
 }
