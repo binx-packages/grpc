@@ -5,6 +5,7 @@
 import time
 import protocols.h2
 import client.calls.{Call, check_method, request_fields, watch_cancel}
+import client.dialing.{CALL_CANCELLED}
 import client.engine.{Engine}
 import client.unary.{one_answer}
 import messages.codecs.{Codec, codec_for}
@@ -42,6 +43,25 @@ type Outcome {
 
 fn outcome_failed(code: Int, text: String, details: String) -> Outcome {
   Outcome(ok: false, code: code, text: text, details: details)
+}
+
+// A call that was given up before its connection took it: nobody reads its answers any
+// more, so once it's opened after all, the server is told to forget it.
+fn cancel_when_opened(notes: Channel[h2.Note]) {
+  for n in notes {
+    match n {
+      Opened(id, mgr) -> {
+        mgr.send(h2.Cancel(id, h2.CANCEL))
+        return
+      }
+      Gone(why, _) -> {
+        if why != CALL_CANCELLED {
+          return
+        }
+      }
+      _ -> {}
+    }
+  }
 }
 
 // Asks the engine, and waits for its answer on `answers`.

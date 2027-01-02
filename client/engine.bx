@@ -6,7 +6,7 @@
 import time
 import protocols.h2
 import client.dialing.{CALL_CANCELLED, CONNECT, GRPC_WEB, TOO_MUCH}
-import client.streams.{HEADERS, Outcome, RECEIVE, TRAILERS, outcome_failed}
+import client.streams.{HEADERS, Outcome, RECEIVE, TRAILERS, cancel_when_opened, outcome_failed}
 import messages.codes.{CANCELLED, DEADLINE_EXCEEDED, INTERNAL, OK, RESOURCE_EXHAUSTED, UNAVAILABLE, UNIMPLEMENTED}
 import messages.metadata.{metadata_from}
 import protocols.connect_rpc.{connect_error_json, metadata_json}
@@ -86,6 +86,14 @@ type Engine {
       } else if self.deadline > 0 and not self.done {
         let left = self.deadline - time.now_ms()
         if left <= 0 {
+          if not self.opened {
+            // Its connection hasn't taken it yet, and may never: a server that
+            // doesn't say a word. The caller is told now.
+            self.end_with(DEADLINE_EXCEEDED, "the deadline of {self.limit_ms} ms passed", "")
+            self.sends.send(outcome_failed(self.code, self.text, ""))
+            spawn cancel_when_opened(self.notes)
+            break
+          }
           self.cancel_with(DEADLINE_EXCEEDED, "the deadline of {self.limit_ms} ms passed")
           self.answer()
           continue
@@ -125,6 +133,9 @@ type Engine {
         }
         if not self.opened {
           // Never started: cancelled, or the caller may try again.
+          if cancelled {
+            spawn cancel_when_opened(self.notes)
+          }
           self.sends.send(if cancelled { outcome_failed(CANCELLED, why, "") } else { outcome_failed(UNAVAILABLE, why, if unprocessed { "unsent" } else { "retry" }) })
         }
         self.end_with(if cancelled { CANCELLED } else { UNAVAILABLE }, why, "")

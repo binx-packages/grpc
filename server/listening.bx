@@ -132,7 +132,7 @@ fn start_on(s: Server, l: Listen, port: Int) -> Running! {
 // The server's own process: it takes the connections the acceptor hands
 // it, and stops them all when it's told to stop.
 private fn run_server(s: Server, l: Listen, inbox: Channel[h2.Event], done: Channel[Bool], port: Int, health: Channel[HealthAsk]?) {
-  let acceptor = spawn accept_loop(l, inbox, s.limits)
+  let acceptor = spawn accept_loop(l, inbox, s.limits, done)
   var conns: Map[Int, Channel[h2.Event]] = {}
   var gen = 0
   var stopping = false
@@ -205,6 +205,17 @@ private fn run_server(s: Server, l: Listen, inbox: Channel[h2.Event], done: Chan
           _ -> {}
         }
       }
+    }
+  }
+  // Those that came in just as it stopped: nobody else will answer them.
+  while true {
+    match inbox.receive_within(0).value() {
+      some(Accepted(link, over)) -> {
+        link.close()
+        over.send(true)
+      }
+      some(_) -> {}
+      none -> break
     }
   }
   done.close()
@@ -304,12 +315,18 @@ private fn serve_h1(s: Server, link: h2.Link, first: Bytes, conn: Channel[h2.Eve
   h1.serve(link, first, conn, o, arrivals)
 }
 
-private fn accept_loop(l: Listen, inbox: Channel[h2.Event], limits: net.Limits) {
+private fn accept_loop(l: Listen, inbox: Channel[h2.Event], limits: net.Limits, done: Channel[Bool]) {
   let take = fn(link: h2.Link) {
     let over: Channel[Bool] = channel(1)
     inbox.send(h2.Accepted(link, over))
-    // It keeps its place until it's over.
-    let _ = over.receive()
+    // It keeps its place until it's over, or until the server has stopped without
+    // seeing it: the connection closes when this returns.
+    select {
+      over.receive() -> {}
+      done.receive() -> {
+        let _ = over.receive_within(1000)
+      }
+    }
   }
   l.serve(take, limits) catch _ {}
 }

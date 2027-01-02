@@ -9,6 +9,7 @@ import time
 import protocols.h2
 import client.calls.{Call, Reply}
 import client.dialing.{CALL_CANCELLED, CLIENT_CLOSED, CONNECT, GRPC, GRPC_WEB, TOO_MUCH}
+import client.streams.{cancel_when_opened}
 import client.unary.{Attempt, attempt_failed}
 import messages.codecs.{Codec, content_type_code, media_type}
 import messages.codes.{CANCELLED, DEADLINE_EXCEEDED, INTERNAL, OK, RESOURCE_EXHAUSTED, UNAVAILABLE, UNIMPLEMENTED, UNKNOWN, code_of, http_code}
@@ -34,7 +35,7 @@ fn finish_other(c: Call, notes: Channel[h2.Note], deadline: Int, codec: Codec) -
     if deadline > 0 {
       let left = deadline - time.now_ms()
       if left <= 0 {
-        cancel_stream(inbox, id)
+        cancel_stream(inbox, id, notes)
         return attempt_failed(DEADLINE_EXCEEDED, "the deadline of {c.deadline_ms} ms passed", 0)
       }
       got = notes.receive_within(left).value()
@@ -66,7 +67,7 @@ fn finish_other(c: Call, notes: Channel[h2.Note], deadline: Int, codec: Codec) -
               none -> {}
             }
             if max_in >= 0 and buf.len() > max_in + 65536 {
-              cancel_stream(inbox, id)
+              cancel_stream(inbox, id, notes)
               return attempt_failed(RESOURCE_EXHAUSTED, "the answer is over the {max_in} bytes this client accepts", 0)
             }
             ended = end
@@ -85,7 +86,7 @@ fn finish_other(c: Call, notes: Channel[h2.Note], deadline: Int, codec: Codec) -
           }
           Gone(why, unprocessed) -> {
             if why == CALL_CANCELLED {
-              cancel_stream(inbox, id)
+              cancel_stream(inbox, id, notes)
               return attempt_failed(CANCELLED, why, 0)
             }
             if why == CLIENT_CLOSED {
@@ -261,7 +262,7 @@ fn finish_unary(c: Call, notes: Channel[h2.Note], deadline: Int) -> Attempt {
     if deadline > 0 {
       let left = deadline - time.now_ms()
       if left <= 0 {
-        cancel_stream(inbox, id)
+        cancel_stream(inbox, id, notes)
         return attempt_failed(DEADLINE_EXCEEDED, "the deadline of {c.deadline_ms} ms passed", 0)
       }
       got = notes.receive_within(left).value()
@@ -283,12 +284,12 @@ fn finish_unary(c: Call, notes: Channel[h2.Note], deadline: Int) -> Attempt {
               headers = fields
               let status = field(fields, ":status").to_int() ?? 0
               if status != 200 {
-                cancel_stream(inbox, id)
+                cancel_stream(inbox, id, notes)
                 return attempt_failed(http_code(status), "the server answered HTTP {status}, not gRPC", 0)
               }
               let ct_code = content_type_code(GRPC, field(fields, "content-type"), c.client.dial.json_on, false)
               if ct_code != OK {
-                cancel_stream(inbox, id)
+                cancel_stream(inbox, id, notes)
                 return attempt_failed(ct_code, "the server answered with content-type `{field(fields, "content-type")}`, not gRPC's", 0)
               }
               if end {
@@ -307,7 +308,7 @@ fn finish_unary(c: Call, notes: Channel[h2.Note], deadline: Int) -> Attempt {
               none -> {}
             }
             if max_in >= 0 and buf.len() > max_in + 5 {
-              cancel_stream(inbox, id)
+              cancel_stream(inbox, id, notes)
               return attempt_failed(RESOURCE_EXHAUSTED, "the answer is over the {max_in} bytes this client accepts", 0)
             }
             if end {
@@ -328,7 +329,7 @@ fn finish_unary(c: Call, notes: Channel[h2.Note], deadline: Int) -> Attempt {
           }
           Gone(why, unprocessed) -> {
             if why == CALL_CANCELLED {
-              cancel_stream(inbox, id)
+              cancel_stream(inbox, id, notes)
               return attempt_failed(CANCELLED, why, 0)
             }
             if why == CLIENT_CLOSED {
@@ -352,10 +353,10 @@ fn finish_unary(c: Call, notes: Channel[h2.Note], deadline: Int) -> Attempt {
   }
 }
 
-private fn cancel_stream(inbox: Channel[h2.Event]?, id: Int) {
+private fn cancel_stream(inbox: Channel[h2.Event]?, id: Int, notes: Channel[h2.Note]) {
   match inbox {
     some(mgr) -> mgr.send(h2.Cancel(id, h2.CANCEL))
-    none -> {}
+    none -> spawn cancel_when_opened(notes)
   }
 }
 
